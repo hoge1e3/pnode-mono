@@ -1,7 +1,8 @@
+import { KeyPair } from './keypair.js';
 import { ObjectEntry } from './objects.js';
-import { asHash, BranchName, APIConfig, Hash, PHPTimestamp } from './types.js';
-import { dateToPhpTimestamp, phpTimestampToDate, toBase64 } from './util.js';
-
+import { asHash, BranchName, APIConfig, Hash, PHPTimestamp, asFilePath, FilePath } from './types.js';
+import { dateToPhpTimestamp, phpTimestampToDate, toBase64,join } from './util.js';
+import * as fs from "fs";
 export interface WebApiFactory<I,C,W extends WebApi<C>>{
   init(initializer:I): Promise<W>;
   load(config:C): Promise<W>;
@@ -31,12 +32,31 @@ export interface WebApi<C> {
 }
 type Actions=/*"create"|*/"upload"|"download"|"get_timeline"|"commit";//get_head"|"set_head";
 type StringifiedObject={ hash: Hash; content: string, mtime?:PHPTimestamp };
-export class PHPClientFactory implements WebApiFactory<string, APIConfig, PHPClient>{
-  async init(serverUrl:string) {
-    return new PHPClient(serverUrl/*, repoId,*/ keyPair);
+function keyDir():FilePath {
+  const e=process.env;
+  if (e.GSYNC_KEY_DIR) {
+    return asFilePath(e.GSYNC_KEY_DIR);
   }
-  async load({serverUrl/*, repoId, apiKey*/, keyPair}: APIConfig): Promise<PHPClient> {
-    return new PHPClient(serverUrl/*, repoId,*/ keyPair);
+  const home=e.HOME||e.HOMEPATH;
+  if (home) {
+    const ssh=join(asFilePath(home),".ssh");
+    if (fs.existsSync(ssh)) return ssh;
+    return asFilePath(home);
+  }
+  return asFilePath("/");
+}
+export class PHPClientFactory implements WebApiFactory<string, APIConfig, PHPClient>{
+  keyPair: CryptoKeyPair|null=null;
+  async loadKeyPair():Promise<CryptoKeyPair>{
+    if (this.keyPair)return this.keyPair;
+    this.keyPair=await new KeyPair(keyDir()).loadOrGenerate();
+    return this.keyPair;
+  }
+  async init(serverUrl:string) {
+    return new PHPClient(serverUrl/*, repoId*/, await this.loadKeyPair());
+  }
+  async load({serverUrl/*, repoId, apiKey*/,}: APIConfig): Promise<PHPClient> {
+    return new PHPClient(serverUrl/*, repoId*/, await this.loadKeyPair());
   }
 }
 async function post(serverUrl:string,action: Actions, data: any) {
@@ -56,7 +76,7 @@ export class PHPClient implements WebApi<APIConfig> {
     public keyPair: CryptoKeyPair,
     /*public repoId: string,
     public apiKey: string,*/
-  ) {this.config={serverUrl,keyPair/*repoId,apiKey*/};}
+  ) {this.config={serverUrl,/*repoId,apiKey*/};}
   toString(){
     return `[${this.serverUrl}: `;//${this.repoId}]`;
   }

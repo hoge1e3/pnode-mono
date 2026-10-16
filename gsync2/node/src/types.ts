@@ -6,7 +6,7 @@ export function asPHPTimestamp(t:number) {
 const SymHash=Symbol("hash");
 export type APIConfig = { // TODO: firebase?
     serverUrl: string,
-    keyPair: CryptoKeyPair,
+    //keyPair: CryptoKeyPair,
     //repoId: string,
     //apiKey: string,
 };

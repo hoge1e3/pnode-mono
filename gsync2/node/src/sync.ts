@@ -15,10 +15,10 @@ export class SyncFactory {
     async readConfig(): Promise<APIConfig> {
         const conffile = this.confFile();
         const conf = JSON.parse(await fs.readFile(conffile, { encoding: "utf-8" })) as APIConfig;
-        if (!conf.apiKey) {
+        /*if (!conf.apiKey) {
             conf.apiKey=Math.random().toString(36).slice(2);
             await this.writeConfig(conf);
-        }
+        }*/
         return conf;
     }
     async writeConfig(conf:APIConfig): Promise<void> {
@@ -34,7 +34,7 @@ export class SyncFactory {
             throw new Error("Cannot init: "+gitDir+" already exists.");
         }
         const api=await apiFactory.init(serverUrl);
-        const offlineStore=await objectStoreFactory(gitDir, api.repoId);
+        const offlineStore=await objectStoreFactory(gitDir/*, api.repoId*/);
         const downloadableStore=new DownloadableObjectStore(offlineStore,api);
         const sync=new Sync(this,gitDir, downloadableStore, api);
 
@@ -128,7 +128,7 @@ export class Sync {
         return !!data;
     }*/
 
-
+    /*
     async getRemoteHead(branch: BranchName): Promise<Hash|null> {
         const api=await this.getWebApi();
         const hash = await api.getHead(branch);
@@ -142,7 +142,7 @@ export class Sync {
     async addRemoteHead(branch: BranchName, next:Hash): Promise<void> {
         const api=await this.getWebApi();
         await api.addHead(branch, next);
-    }
+    }*/
 }
 
 export class DownloadableObjectStore implements ObjectStore {

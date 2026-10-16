@@ -33,7 +33,7 @@ export async function main(cwd = process.cwd(), argv = process.argv, shell:IShel
                 }
                 const b = args[2] || "main";
                 if (command === "clone") {
-                    return await cli.clone(cwd, args[0], args[1], b);
+                    return await cli.clone(cwd, args[0], asHash(args[1]), b);
                 } else if (command === "clone_nocheckout") {
                     return await cli.clone(cwd, args[0], args[1], b, { gitDirName: GIT_DIR_NAME, allowNonEmpty: "skipCheckout" });
                 } else {
@@ -58,8 +58,8 @@ export async function main(cwd = process.cwd(), argv = process.argv, shell:IShel
                 return await cli.catFile(args[0]);
             //case "download-objects":
             //    return await cli.downloadObjects(args.includes("-a")?"all":"max_mtime");
-            case "manage":
-                return await cli.manage();
+            /*case "manage":
+                return await cli.manage();*/
             case "share":
                 return cli.share();
             case "scan":
@@ -215,8 +215,8 @@ export class Cli {
                 const syncf = new SyncFactory(gitDir);
                 const conf = await syncf.readConfig();
                 if (showUrl) field.push(conf.serverUrl);
-                if (showRepo) field.push(conf.repoId);
-                if (showKey) field.push(conf.apiKey);
+                //if (showRepo) field.push(conf.repoId);
+                //if (showKey) field.push(conf.apiKey);
             }
             await this.echo(...field);
         }
@@ -227,22 +227,22 @@ export class Cli {
         const gitDir = asFilePath(dir);
         const syncf = new SyncFactory(gitDir);
         const conf = await syncf.readConfig();
-        await this.echo("gsync clone " + conf.serverUrl + " " + conf.repoId);
+        await this.echo("gsync clone " + conf.serverUrl + " " + commitHash);
     }
 
-    async manage(gitDirName: string = GIT_DIR_NAME) {
+    /*async manage(gitDirName: string = GIT_DIR_NAME) {
         const dir = path.join(this.cwd, gitDirName);
         const gitDir = asFilePath(dir);
         const syncf = new SyncFactory(gitDir);
         const conf = await syncf.readConfig();
-        const repoId = conf.repoId;
+        //const repoId = conf.repoId;
         const url = conf.serverUrl;
         const manage =
             url.match(/\w+.php$/) ?
                 url.replace(/\w+.php$/, "manage.php") :
                 url + "manage.php";
         await this.echo(`Open ${manage}?repo=${repoId}`);
-    }
+    }*/
     async offlineRepo(gitDir: FilePath): Promise<Repo> {
         const objectStore = await offlineObjectStoreFactory(gitDir);
         return new Repo(gitDir, objectStore);
@@ -280,20 +280,24 @@ export class Cli {
             console.warn(`WARNING! ${serverUrl} should be ends with .php or / `);
         }
         const gitDir = asFilePath(dir);
-        const syncf = new SyncFactory(gitDir);
+        /*const syncf = new SyncFactory(gitDir);
         const sync = await syncf.init(serverUrl);
-        const repoId = sync.webapi.config.repoId;
-        await this.echo("Initialized new repository with id: ", repoId);
-        const repo = sync.repo;
-        await repo.setCurrentBranchName(asBranchName("main"));
-        return repoId;
+        const repoId = sync.webapi.config.repoId;*/
+        await this.echo("Initialized new repository");// id: ", repoId);
+        //const repo = sync.repo;
+        /*await repo.setCurrentBranchName(asBranchName("main"));
+        return repoId;*/
     }
 
-    async clone(into: string, serverUrl: string, repoId: string, branch = "main", options: CloneOptions = { gitDirName: GIT_DIR_NAME }): Promise<Sync> {
-        return await this._clone(asFilePath(into), { serverUrl, repoId, apiKey: Math.random().toString(36).slice(2) }, asBranchName(branch), options);
+    async clone(into: string, serverUrl: string, commitHash:Hash,/*repoId: string, branch = "main",*/ options: CloneOptions = { gitDirName: GIT_DIR_NAME }): Promise<Sync> {
+        return await this._clone(asFilePath(into), { 
+            serverUrl, 
+            //repoId, 
+            //apiKey: Math.random().toString(36).slice(2) 
+        }/*, asBranchName(branch)*/, options);
     }
 
-    private async _clone(into: FilePath, config: APIConfig, branch: BranchName, options: CloneOptions): Promise<Sync> {
+    private async _clone(into: FilePath, config: APIConfig, /*branch: BranchName,*/ options: CloneOptions): Promise<Sync> {
         let skipco;
         if (await exists(into) && (await fs.readdir(into)).length > 0) {
             if (!options.allowNonEmpty) throw new Error(`${into} is not empty.`);
@@ -310,20 +314,20 @@ export class Cli {
         const repo=newSync.repo;//new Repo(newGitDir);
         //await newSync.downloadObjects();
         let headCommitHash=await newSync.getRemoteHead(branch);
-        let detachedHead=false;
+        /*let detachedHead=false;
         if (!headCommitHash) {
             if (!isHash(branch)) {
                 throw new Error("No remote head on "+branch);
             }
             headCommitHash=asHash(branch);
             detachedHead=true;
-        }
-        if (!detachedHead) await repo.updateHead(asLocalRef(branch), headCommitHash );    
+        }*/
+        //if (!detachedHead) await repo.updateHead(asLocalRef(branch), headCommitHash );    
         if (!skipco) {
             const headCommit = await repo.readCommit(headCommitHash);
             await repo.checkoutTreeToDir(headCommit.tree, into);
         }
-        if (!detachedHead) await repo.setCurrentBranchName(branch);
+        //if (!detachedHead) await repo.setCurrentBranchName(branch);
         return newSync;
     }
     async findGitDir(): Promise<FilePath> {
@@ -441,7 +445,7 @@ export class Cli {
             await splashScreen.show("Upload objects");
             await sync.uploadObjects();
             await this.echo("Push into remote: ", remoteCommitHash, " to ", localCommitHash);
-            await sync.setRemoteHead(branch, remoteCommitHash, localCommitHash);
+            //await sync.setRemoteHead(branch, remoteCommitHash, localCommitHash);
             return "pushed";
         }
         const localCommit = await repo.readCommit(localCommitHash);
@@ -655,7 +659,7 @@ export class Cli {
             await this.echo(`Created branch '${branchName}'`);
         } else {
             if (!branchExists) {
-                const remoteBranchCommit = await sync.getRemoteHead(asBranchName(branchName));
+                const remoteBranchCommit:Hash = await sync.getRemoteHead(asBranchName(branchName));
                 if (remoteBranchCommit) {
                     await repo.updateHead(asLocalRef(asBranchName(branchName)), remoteBranchCommit);
                     await this.echo(`Fetched remote branch '${branchName}'`);
@@ -707,7 +711,7 @@ export class Cli {
         const currentCommitHash = await repo.readHead(currentRef);
         const sourceRef = asLocalRef(asBranchName(sourceBranchName));
         const localSourceCommitHash = await repo.readHead(sourceRef);
-        const remoteSourceCommitHash = await sync.getRemoteHead(asBranchName(sourceBranchName));
+        const remoteSourceCommitHash:Hash = await sync.getRemoteHead(asBranchName(sourceBranchName));
         if (!currentCommitHash) {
             throw new Error(`Current branch '${currentBranch}' has no commits.`);
         }
