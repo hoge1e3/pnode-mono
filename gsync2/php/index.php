@@ -13,7 +13,8 @@ $path = $_GET['action'] ?? '';
 
 switch ($path) {
     case 'create':
-        respond_with_log([], ['repo_id' => createRepo()]);
+        http_response_code(400);
+        respond_with_log([], ['error' => 'create action is no longer supported']);
         break;
 
     case 'upload':
@@ -43,11 +44,13 @@ switch ($path) {
         respond_with_log($input, ['status' => "ok", "time"=>$data["time"]]);
         break;
     case 'timeline':
+    case 'get_timeline':
         $input = parseJson(file_get_contents('php://input'));
         /*
         limit, before: hash,  after: hash, 
         */
         respond_with_log($input, ['timeline' => get_timeline($input)]);
+        break;
     default:
         http_response_code(400);
         respond_with_log([], ['error' => 'Invalid action']);

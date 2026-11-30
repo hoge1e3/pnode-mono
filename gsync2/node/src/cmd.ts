@@ -10,6 +10,7 @@ import { exists, join } from "./util.js";
 //import * as difflib from "difflib";
 import { diffLines } from "diff";
 import { merge3 } from "./merge3.js";
+import { Timeline } from "./webapi.js";
 
 const splashScreen = await getSplashScreen();
 class NodeShell implements IShell {
@@ -28,16 +29,16 @@ export async function main(cwd = process.cwd(), argv = process.argv, shell:IShel
             case "clone_overwrite":
             case "clone_nocheckout":
                 if (args.length < 2) {
-                    await shell.echo(argv.join(" ") + " <serverUrl> <repoId> [<branch-or-commitHash>]");
+                    await shell.echo(argv.join(" ") + " <serverUrl> <commitHash>");
                     return;
                 }
-                const b = args[2] || "main";
+                const cloneHash = asHash(args[1]);
                 if (command === "clone") {
-                    return await cli.clone(cwd, args[0], asHash(args[1]), b);
+                    return await cli.clone(cwd, args[0], cloneHash);
                 } else if (command === "clone_nocheckout") {
-                    return await cli.clone(cwd, args[0], args[1], b, { gitDirName: GIT_DIR_NAME, allowNonEmpty: "skipCheckout" });
+                    return await cli.clone(cwd, args[0], cloneHash, { gitDirName: GIT_DIR_NAME, allowNonEmpty: "skipCheckout" });
                 } else {
-                    return await cli.clone(cwd, args[0], args[1], b, { gitDirName: GIT_DIR_NAME, allowNonEmpty: "overwrite" });
+                    return await cli.clone(cwd, args[0], cloneHash, { gitDirName: GIT_DIR_NAME, allowNonEmpty: "overwrite" });
                 }
             case "init":
                 if (args.length < 1) {
@@ -99,6 +100,7 @@ export async function main(cwd = process.cwd(), argv = process.argv, shell:IShel
                             targetBranch = arg;
                         }
                     }
+                    /*FIXME: ブランチ名の代わりにコミットハッシュを指定 */
                     if (!targetBranch) {
                         await shell.echo("Usage: gsync switch <branch> [-c] [-f]");
                         throw new Error("No branch specified.");
@@ -118,10 +120,10 @@ export async function main(cwd = process.cwd(), argv = process.argv, shell:IShel
             case "merge":
                 {
                     if (args.length < 1) {
-                        await shell.echo("Usage: gsync merge <branch>");
+                        await shell.echo("Usage: gsync merge <commit>");
                         return;
                     }
-                    return await cli.mergeBranch(args[0]);
+                    return await cli.merge(args[0]);
                 }
             case "reset_hard":
                 {
@@ -227,7 +229,17 @@ export class Cli {
         const gitDir = asFilePath(dir);
         const syncf = new SyncFactory(gitDir);
         const conf = await syncf.readConfig();
+        const repo = await this.offlineRepo(gitDir);
+        const branch = await repo.getCurrentBranchName();
+        const commitHash = await repo.readHead(asLocalRef(branch));
+        if (!commitHash) {
+            throw new Error(`No local commit on branch '${branch}'`);
+        }
         await this.echo("gsync clone " + conf.serverUrl + " " + commitHash);
+    }
+
+    async manage(_gitDirName: string = GIT_DIR_NAME) {
+        await this.echo("manage command is not supported in gsync2");
     }
 
     /*async manage(gitDirName: string = GIT_DIR_NAME) {
@@ -247,7 +259,7 @@ export class Cli {
         const objectStore = await offlineObjectStoreFactory(gitDir);
         return new Repo(gitDir, objectStore);
     }
-
+    /*
     async msync(branchName: string): Promise<SyncStatus> {
         const r1 = await this.syncWithRetry("saveHashedRemote");
         if (Array.isArray(r1)) throw new Error(`Conflict after sync: ${r1.join(", ")}`);
@@ -259,7 +271,7 @@ export class Cli {
         if (Array.isArray(r3)) throw new Error(`Conflict after sync: ${r3.join(", ")}`);
         this.debug("sync2:", r3);
         return r3;
-    }
+    }*/
 
     async catFile(hash: string) {
         const gitDir = await this.findGitDir();
@@ -280,24 +292,22 @@ export class Cli {
             console.warn(`WARNING! ${serverUrl} should be ends with .php or / `);
         }
         const gitDir = asFilePath(dir);
-        /*const syncf = new SyncFactory(gitDir);
+        const syncf = new SyncFactory(gitDir);
         const sync = await syncf.init(serverUrl);
-        const repoId = sync.webapi.config.repoId;*/
+        /*const repoId = sync.webapi.config.repoId;*/
         await this.echo("Initialized new repository");// id: ", repoId);
         //const repo = sync.repo;
         /*await repo.setCurrentBranchName(asBranchName("main"));
         return repoId;*/
     }
 
-    async clone(into: string, serverUrl: string, commitHash:Hash,/*repoId: string, branch = "main",*/ options: CloneOptions = { gitDirName: GIT_DIR_NAME }): Promise<Sync> {
+    async clone(into: string, serverUrl: string, commitHash:Hash, options: CloneOptions = { gitDirName: GIT_DIR_NAME }): Promise<Sync> {
         return await this._clone(asFilePath(into), { 
             serverUrl, 
-            //repoId, 
-            //apiKey: Math.random().toString(36).slice(2) 
-        }/*, asBranchName(branch)*/, options);
+        }, commitHash, options);
     }
 
-    private async _clone(into: FilePath, config: APIConfig, /*branch: BranchName,*/ options: CloneOptions): Promise<Sync> {
+    private async _clone(into: FilePath, config: APIConfig, commitHash: Hash, options: CloneOptions): Promise<Sync> {
         let skipco;
         if (await exists(into) && (await fs.readdir(into)).length > 0) {
             if (!options.allowNonEmpty) throw new Error(`${into} is not empty.`);
@@ -312,22 +322,13 @@ export class Cli {
         const newSync = await newSyncf.load();
 
         const repo=newSync.repo;//new Repo(newGitDir);
-        //await newSync.downloadObjects();
-        let headCommitHash=await newSync.getRemoteHead(branch);
-        /*let detachedHead=false;
-        if (!headCommitHash) {
-            if (!isHash(branch)) {
-                throw new Error("No remote head on "+branch);
-            }
-            headCommitHash=asHash(branch);
-            detachedHead=true;
-        }*/
-        //if (!detachedHead) await repo.updateHead(asLocalRef(branch), headCommitHash );    
+        const branch=asBranchName("main");
+        await repo.updateHead(asLocalRef(branch), commitHash);
+        await repo.setCurrentBranchName(branch);
         if (!skipco) {
-            const headCommit = await repo.readCommit(headCommitHash);
+            const headCommit = await repo.readCommit(commitHash);
             await repo.checkoutTreeToDir(headCommit.tree, into);
         }
-        //if (!detachedHead) await repo.setCurrentBranchName(branch);
         return newSync;
     }
     async findGitDir(): Promise<FilePath> {
@@ -351,8 +352,8 @@ export class Cli {
         if (!await exists(repo.headPath())) {
             await repo.setCurrentBranchName(asBranchName("main"));
         }
-        const branch = await repo.getCurrentBranchName();
-        const ref = asLocalRef(branch);
+        //const branch = await repo.getCurrentBranchName();
+        const ref = asLocalRef(/*branch*/);
         const curCommitHash = await repo.readHead(ref);
         this.debug("curCommitHash", curCommitHash);
         // even commit is failed unless online 
@@ -409,29 +410,37 @@ export class Cli {
         const sync = new Sync(gitDir);
         await sync.downloadObjects(ignoreState);
     }*/
+    async lastCommitHash():Promise<Hash|null>{
+        const gitDir = await this.findGitDir();
+        const repo = await this.offlineRepo(gitDir);
+        const localRef = asLocalRef(/*branch*/);
+        const commitHash = await repo.readHead(localRef);
+        return commitHash;
+   }
     async sync(
         conflictResolutionPolicy: ConflictResolutionPolicy="saveHashedRemote", 
         message=new Date()+""): Promise<SyncStatus> {
+        /*
+            FIXME: マージ候補(remoteCommits)の結果が１個なら、それとマージ(mergeメソッド呼ぶ)
+            それ以外なら、候補となるタイムライン一覧を表示して終わり。
+        */
         //splashScreen.show("Commit");
         //const localCommitHash=await commit(dir);
         const gitDir = await this.findGitDir();
         const syncf = new SyncFactory(gitDir);
         const sync = await syncf.load();
         const repo = sync.repo;//new Repo(gitDir);
-        const branch = await repo.getCurrentBranchName();
         //splashScreen.show("Check remote");
         await splashScreen.show("Commit");
-        //const remoteCommitHash= await sync.getRemoteHead(branch);
-        const [localCommitHash, remoteCommitHash] = await Promise.all([
-            this.commit(message),
-            sync.getRemoteHead(branch),
-        ]);
+        const baseCommitHash=await this.lastCommitHash();
+        const localCommitHash = await this.commit(message);
+        const remoteCommits:Timeline[] = await sync.getRemoteHeadsFrom(localCommitHash);
         if (!remoteCommitHash) {
             // push to remote(new)
             await splashScreen.show("Upload objects");
             await sync.uploadObjects();
-            this.debug("Push ", branch, " into ", localCommitHash);
-            await sync.addRemoteHead(branch, localCommitHash);
+            this.debug("Push into timeline", localCommitHash);
+            await sync.addRemoteHead(asBranchName("main"), localCommitHash);
             return "newly_pushed";
         }
         //await sync.downloadObjects();
@@ -445,7 +454,7 @@ export class Cli {
             await splashScreen.show("Upload objects");
             await sync.uploadObjects();
             await this.echo("Push into remote: ", remoteCommitHash, " to ", localCommitHash);
-            //await sync.setRemoteHead(branch, remoteCommitHash, localCommitHash);
+            await sync.setRemoteHead(asBranchName("main"), remoteCommitHash, localCommitHash);
             return "pushed";
         }
         const localCommit = await repo.readCommit(localCommitHash);
@@ -457,7 +466,7 @@ export class Cli {
             // update local
             const diff = await repo.diffTreeRecursive(localTree, remoteTree);
             await repo.applyDiff(diff);
-            await repo.updateHead(asLocalRef(branch), remoteCommitHash);
+            await repo.updateHead(asLocalRef(asBranchName("main")), remoteCommitHash);
             await this.echo("Update local branch", localCommitHash, "to", remoteCommitHash);
             return "pulled";
         }
@@ -629,8 +638,7 @@ export class Cli {
             }
         }
     }
-
-    async switchBranch(branchName: string, options: { create?: boolean, force?: boolean } = {}) {
+    async checkout(hash:Hash, {force?: boolean } = {}):Promise<void> {
         const gitDir = await this.findGitDir();
         const syncf = new SyncFactory(gitDir);
         const sync = await syncf.load();
@@ -696,7 +704,72 @@ export class Cli {
         await this.echo(`Switched to branch '${branchName}'`);
     }
 
-    async mergeBranch(sourceBranchName: string): Promise<string | Conflicted> {
+    /*async switchBranch(branchName: string, options: { create?: boolean, force?: boolean } = {}) {
+        const gitDir = await this.findGitDir();
+        const syncf = new SyncFactory(gitDir);
+        const sync = await syncf.load();
+        const repo = sync.repo;
+        const currentBranch = await repo.getCurrentBranchName();
+        if (currentBranch === branchName && !options.create) {
+            await this.echo(`Already on '${branchName}'`);
+            return;
+        }
+        const branches = await repo.getBranches();
+        const branchExists = branches.includes(asBranchName(branchName));
+        if (options.create) {
+            if (branchExists && !options.force) {
+                throw new Error(`Branch '${branchName}' already exists.`);
+            }
+            const remoteBranchCommit = await sync.getRemoteHead(asBranchName(branchName));
+            if (remoteBranchCommit) {
+                throw new Error(`Branch '${branchName}' exists on remote. Cannot create with -c option.`);
+            }
+            const currentRef = asLocalRef(currentBranch);
+            const currentCommitHash = await repo.readHead(currentRef);
+            if (!currentCommitHash) {
+                throw new Error(`Cannot create branch '${branchName}' because current branch has no commits.`);
+            }
+            await repo.updateHead(asLocalRef(asBranchName(branchName)), currentCommitHash);
+            await this.echo(`Created branch '${branchName}'`);
+        } else {
+            if (!branchExists) {
+                const remoteBranchCommit:Hash = await sync.getRemoteHead(asBranchName(branchName));
+                if (remoteBranchCommit) {
+                    await repo.updateHead(asLocalRef(asBranchName(branchName)), remoteBranchCommit);
+                    await this.echo(`Fetched remote branch '${branchName}'`);
+                } else {
+                    throw new Error(`Branch '${branchName}' does not exist locally or on remote.`);
+                }
+            }
+        }
+        if (!options.force) {
+            const hasChanges = await repo.hasUncommittedChanges();
+            if (hasChanges) {
+                throw new Error(`You have uncommitted changes. Please commit or stash them before switching branches, or use -f to force switch.`);
+            }
+        }
+        const currentRef = asLocalRef(currentBranch);
+        const targetRef = asLocalRef(asBranchName(branchName));
+        const currentCommitHash = await repo.readHead(currentRef);
+        const targetCommitHash = await repo.readHead(targetRef);
+        if (targetCommitHash) {
+            const targetCommit = await repo.readCommit(targetCommitHash);
+            const targetTree = await repo.readTree(targetCommit.tree);
+
+            if (currentCommitHash) {
+                const currentCommit = await repo.readCommit(currentCommitHash);
+                const currentTree = await repo.readTree(currentCommit.tree);
+                const diff = await repo.diffTreeRecursive(currentTree, targetTree);
+                await repo.applyDiff(diff);
+            } else {
+                await repo.checkoutTreeToDir(targetCommit.tree, repo.workingDir());
+            }
+        }
+
+        await repo.setCurrentBranchName(asBranchName(branchName));
+        await this.echo(`Switched to branch '${branchName}'`);
+    }*/
+    async merge(sourceHash: Hash): Promise<string | Conflicted> {
         const gitDir = await this.findGitDir();
         const syncf = new SyncFactory(gitDir);
         const sync = await syncf.load();
@@ -797,8 +870,8 @@ export class Cli {
         const sync = await syncf.load();
         const repo = sync.repo;
 
-        const branch = await repo.getCurrentBranchName();
-        const localRef = asLocalRef(branch);
+        //const branch = await repo.getCurrentBranchName();
+        const localRef = asLocalRef(/*branch*/);
         const commitHash = await repo.readHead(localRef);
 
         if (!commitHash) {
@@ -905,8 +978,8 @@ export function catFile(dir: string, hash: string) {
 export function init(cwd: string, serverUrl: string, gitDirName: string = GIT_DIR_NAME) {
     return new Cli(cwd).init(serverUrl, gitDirName);
 }
-export function clone(into: string, serverUrl: string, repoId: string, branch?: string, options?: CloneOptions) {
-    return new Cli(into).clone(into, serverUrl, repoId, branch, options);
+export function clone(into: string, serverUrl: string, commitHash: string, options?: CloneOptions) {
+    return new Cli(into).clone(into, serverUrl, asHash(commitHash), options);
 }
 export function findGitDir(cwd: FilePath) {
     return new Cli(cwd).findGitDir();

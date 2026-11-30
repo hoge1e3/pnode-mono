@@ -1,285 +1,338 @@
-# gsync — Coding Agent Documentation
+# gsync2 設計・実装仕様書
 
-## Overview
+## 1. プロジェクトの目的
 
-**gsync** (`@acepad/gsync`) is a git-like synchronization tool designed for AcePad, enabling version control and collaborative file synchronization across browsers and servers. It provides a minimal but robust API for cloning repositories, committing changes, and syncing with remote servers.
+`gsync2` は、Git に類似したオブジェクトモデルを用いる、共有型のプログラム・ファイル同期サービスである。
 
----
+従来の `gsync` と異なり、リポジトリという単位を設けない。すべての利用者が単一の共有オブジェクトストアとコミット履歴を利用する。
 
-## Project Structure
+利用者は任意のコミットからファイル群を取得し、それを起点に新しいコミットを作成できる。異なる利用者が同じコミットから派生したり、独立した履歴を作ったりすることも可能である。
 
-```
-gsync/
-├── node/
-│   ├── src/
-│   │   ├── cmd.ts          # Command-line interface entry point
-│   │   ├── sync.ts         # Core sync engine and SyncFactory
-│   │   ├── git.ts          # Git object model and Repo class
-│   │   ├── index_file.ts   # Index/staging area management
-│   │   ├── objects.ts      # Object store (blobs, trees, commits)
-│   │   ├── types.ts        # Type-safe branded types
-│   │   ├── codec.ts        # Serialization/deserialization
-│   │   ├── webapi.ts       # HTTP client for server communication
-│   │   ├── constants.ts    # Magic strings (.gsync, .gitignore, etc.)
-│   │   ├── util.ts         # Utility functions
-│   │   ├── path_typed.ts   # Path handling utilities
-│   │   └── splash.ts       # Welcome/help text
-│   ├── test/
-│   │   ├── test.ts         # Core functionality tests
-│   │   ├── test2.ts        # Additional unit tests
-│   │   ├── test-index.ts   # Index file tests
-│   │   └── test-branch-merge.ts # Branch and merge tests
-│   └── bin.js              # CLI executable wrapper
-└── package.json            # npm package metadata
-```
+本システムでは、以下を重視する。
 
----
+- Git に類似したオブジェクトとコミット DAG（有向非巡回グラフ）
+- サーバーによるブランチや HEAD の管理を行わない
+- 当面は誰でもコミットを登録できる
+- 公開鍵によって投稿者を識別する
+- コミット履歴のメタデータはオブジェクト本体から分離する
+- コミット履歴はすべて公開される
+- 一度登録された履歴メタデータは編集・削除できない
+- 複数の自由なタグによって履歴を分類・検索できる
 
-## Key Types
+## 2. 全体構成
 
-All types use TypeScript's branded types pattern for compile-time safety without runtime overhead:
+サーバーが管理するのは、次の2種類のデータである。
 
-### Path Types
-- **`FilePath`**: Absolute or relative file system path
-- **`PathInRepo`**: Path relative to repository root (always uses `/` separator)
+1. **共有オブジェクトストア**：Blob、Tree、Commit などのオブジェクト
+2. **共有コミット履歴**：コミットの登録時刻、投稿者、署名、タグなどのメタデータ
 
-### Git Objects
-- **`Hash`**: 40-character SHA1 hash (must match `/^[0-9a-f]{40}$/`)
-- **`Mode`**: File permission ("40000" for dir, "100644" for file, "120000" for symlink)
-- **`PHPTimestamp`**: Unix timestamp (used for server communication)
+リポジトリ ID、リポジトリごとのディレクトリ、リポジトリごとの HEAD やブランチは設けない。
 
-### API Types
-- **`APIConfig`**: `{ serverUrl, publicKey, privateKey }`
-- **`SyncStatus`**: `"auto_merged" | "no_changes" | "newly_pushed" | "pushed" | "pulled" | PathInRepo[]`
-- **`IgnoreState`**: `"none" | "max_mtime" | "all"` (controls which files to sync)
+概念的な構成は次のとおり。
 
----
-
-## Core APIs
-
-### Command Interface (`cmd.ts`)
-
-Entry point: `main(cwd, argv)`
-
-**Supported commands:**
-
-| Command | Args | Description |
-|---------|------|-------------|
-| `clone` | `<serverUrl> <commitHash>` | Clone entire repo with checkout |
-| `clone_nocheckout` | `<serverUrl> <commitHash>` | Clone without working directory checkout |
-| `clone_overwrite` | `<serverUrl> <commitHash>` | Clone, overwriting existing files |
-| `init` | `<serverUrl>` | Initialize new repository (empty local) |
-| `commit` | — | Stage and commit all changes (interactive mode) |
-| `sync` | — | Full sync (push+pull) with merge conflict detection |
-| `newer` | — | Only pull newer commits (no push) |
-| `log` | `[--verbose]` | Show commit history |
-
-### Sync Engine (`sync.ts`)
-
-```typescript
-class SyncFactory {
-  constructor(gitDir: FilePath) { }
-  
-  async readConfig(): Promise<APIConfig>          // Load config from .gsync/remote.conf
-  async writeConfig(conf: APIConfig): Promise<void>
-  async init(serverUrl: string): Promise<Sync>    // Initialize new repo
-  async load(): Promise<Sync>                     // Load existing repo
-}
-
-class Sync {
-  async sync(policy?: ConflictResolutionPolicy): Promise<SyncStatus>  // Full sync
-  async commit(message: string, author: Author): Promise<Hash>       // Create commit
-  async pull(): Promise<SyncStatus>               // Fetch + merge remote changes
-  async push(): Promise<SyncStatus>               // Upload local commits
-  async getCurrentBranch(): Promise<BranchName>   // Get active branch
-  async getBranches(): Promise<BranchName[]>      // List all branches
-}
+```text
+gsync2 server
+├── objects/
+│   ├── <object-hash>
+│   ├── <object-hash>
+│   └── ...
+└── timeline/
+    └── append-only commit records(T.jsonl, where T is value of time() in PHP at creation)
 ```
 
-### Git Model (`git.ts`)
+上記は概念図である。実際の保存方式は、既存コードと実行環境を確認して決定する。履歴件数が増えた場合も考慮し、単一 jsonl ファイルへの全件読み書きを無条件に採用しないこと。
 
-```typescript
-class Repo {
-  async readTree(hash: Hash): Promise<TreeEntry[]>        // Read tree object
-  async readBlob(hash: Hash): Promise<Uint8Array>         // Read blob (file content)
-  async readCommit(hash: Hash): Promise<CommitEntry>      // Read commit metadata
-  async writeBlob(data: Uint8Array): Promise<Hash>        // Write blob
-  async writeTree(entries: TreeEntry[]): Promise<Hash>    // Write tree
-  async writeCommit(...): Promise<Hash>                   // Write commit
-}
-```
+すべての利用者が同じオブジェクト名前空間と履歴を共有する。データは原則として公開情報として扱い、秘密情報や機密ファイルを保存しないよう利用者に明示する。
 
-### Index File (`index_file.ts`)
+## 3. オブジェクトモデル
 
-Manages staging area (similar to `.git/index`):
+Git に類似したオブジェクトモデルを採用する。
 
-```typescript
-class Index {
-  async readIndex(): Promise<IndexEntry[]>        // Read staged files
-  async writeIndex(entries: IndexEntry[]): Promise<void>
-  async computeDiff(repoRoot: FilePath): Promise<Change[]>  // Compare working tree to index
-}
-```
+### 3.1 Blob
 
----
+ファイルの内容を保持する。
 
-## Development Workflow
+### 3.2 Tree
 
-### Setup
-```bash
-cd gsync/node
-npm install
-npm run build
-npm run test
-```
+ディレクトリ構造を保持する。ファイル名と対応するオブジェクトハッシュなどを記録する。
 
-### Building
+### 3.3 Commit
 
-**TypeScript compilation only:**
-```bash
-npm run tsc
-```
-Output: `js/src/*.js` and `js/test/*.js`
+ある時点のルート Tree と、親コミットのハッシュを保持する。
 
-**Run tests:**
-```bash
-npm run test
-# Runs: tsc + test2.js + test-index.js + test-branch-merge.js
-```
+- 親コミットは0個以上とする。
+- 親が1個の場合は通常の直線的な履歴を表す。
+- 親が複数の場合はマージなどを表現できる。
+- 親が0個のルートコミットも許可する。
+- 新しいコミットは、既存の任意のコミットを親として作成できる。
+- 異なる履歴同士が必ず接続されるとは限らない。
 
-### File Conventions
+オブジェクトのハッシュは、そのオブジェクトの内容から計算する。同じ内容のオブジェクトは同じハッシュとなり、共有ストア内で重複排除できるようにする。
 
-1. **Shebang lines** (`#!/bin/bash`, `#!run`): Must be preserved in output
-2. **ESM modules**: All TypeScript files must use ES2020+ import/export
-3. **Branded types**: Use provided validation functions (`isHash()`, `asFilePath()`, etc.)
-4. **Error handling**: Throw descriptive errors; avoid silent failures
+Git との互換性を実際に保証する場合は、Git のオブジェクト形式、ハッシュ計算、シリアライズ仕様に準拠すること。互換性が未実装の場合は、Git 互換であると主張しない。
 
----
+## 4. サーバーの責務
 
-## Key Patterns
+サーバーは可能な限り単純なオブジェクト保存サービスとする。
 
-### Type Safety via Branded Types
+### 4.1 オブジェクト操作
 
-Instead of plain strings, gsync uses TypeScript's structural typing with symbols:
+- オブジェクトの登録
+- ハッシュによるオブジェクトの取得
+- 既存オブジェクトの存在確認
+- 必要に応じた複数オブジェクトの一括取得・登録
 
-```typescript
-export type Hash = string & { [SymHash]: undefined };
-export function asHash(s: string) {
-  if (!isHash(s)) throw new Error(`${s} is not a hash`);
-  return s as Hash;
+登録時には、少なくとも申告されたハッシュと受信内容が一致することを検証する。
+
+同じハッシュのオブジェクトがすでに存在する場合は、内容が同一であることを確認して重複登録を省略する。ハッシュ衝突や内容不一致を検出した場合は、エラーとして扱う。
+
+サーバーは、クライアントが必要とするオブジェクトの選択や、ローカルファイルへの復元を原則として担当しない。
+
+### 4.2 コミット履歴の登録
+
+クライアントは、コミットオブジェクトを登録した後、履歴メタデータを登録する。
+
+履歴登録では、少なくとも以下を検証する。
+
+- 対象のコミットオブジェクトが存在すること
+- コミットハッシュと申告内容が一致すること
+- 公開鍵と署名の形式が正しいこと
+- 署名が対象コミットハッシュに対して有効であること
+- タグが規定の形式とサイズ制限を満たすこと
+
+コミット履歴の登録は、オブジェクト登録とは別の操作とする。オブジェクトが存在するだけでは、履歴に登録されたことにはならない。
+
+当面は、公開鍵を持つ誰でも履歴を登録できる。登録者に対する事前アカウント登録やリポジトリ単位の権限設定は設けない。
+
+公開鍵による署名は、署名者が対応する秘密鍵を保有していることを確認するためのものであり、投稿内容の正当性や安全性を保証するものではない。
+
+## 5. 公開鍵による投稿者識別
+
+クライアントは公開鍵と秘密鍵のペアを生成し、投稿者の識別に公開鍵を利用する。
+
+アカウント登録や別途の client_id は必須としない。公開鍵そのものを投稿者識別子として扱う。
+
+既存の `KeyPair` 実装がある場合は、まずその実装を確認し、再利用できる部分を優先する。
+
+既存実装で想定している鍵ファイル名は以下のとおり。
+
+- `gsync_key.pub`：公開鍵
+- `gsync_key`：秘密鍵
+
+秘密鍵はクライアント側で管理し、サーバーに送信しない。
+
+### 5.1 署名対象
+
+署名は少なくともコミットハッシュに結び付ける。
+
+署名対象データの形式は実装時に明確に定義する。単純な文字列連結など、異なるデータが同じ署名入力になり得る形式は避ける。
+
+リポジトリ ID は存在しないため、署名対象にリポジトリ ID を含めない。
+
+サーバーが記録する登録時刻はサーバー受信時に決まるため、クライアントの署名対象に含める必要はない。クライアント時刻を追加する場合は、サーバー時刻と区別する。
+
+署名方式や署名対象のバージョニングは、将来の変更に備えて設計する。
+
+## 6. コミット履歴メタデータ
+
+コミット履歴メタデータは、コミットオブジェクト本体とは分離して保存する。
+
+概念的なレコード形式は次のとおり。
+
+```json
+{
+  "hash": "abc123...",
+  "time": 1792100000,
+  "public_key": "...",
+  "signature": "...",
+  "tags": ["acepad", "スマホ開発"]
 }
 ```
 
-**Rule**: Always validate user input with `asHash()`, `asFilePath()`, etc. before using as typed value.
+各フィールドの意味は以下のとおり。
 
-### Object Store Pattern
+- `hash`：対象のコミットハッシュ
+- `time`：サーバーが記録する登録時刻
+- `public_key`：投稿者の公開鍵
+- `signature`：投稿者の署名
+- `tags`：登録時に付与されたタグの配列
 
-Files are stored as git objects (blobs, trees, commits):
-- **Blobs**: Raw file content (`Uint8Array`)
-- **Trees**: Directory listings (entries with hash + mode)
-- **Commits**: Metadata (author, message, tree hash, parent hash)
+実際の形式は実装上の都合に応じて拡張してよいが、登録済みレコードの不変性を維持すること。
 
-Store is abstraction-based: `FileBasedObjectStore` (Node.js filesystem) or browser-compatible variant.
+### 6.1 履歴レコードの不変性
 
-### Conflict Resolution
+**一度登録された履歴レコードは、投稿者を含め誰も編集・削除できない。**
 
-When local and remote branches diverge:
+- 登録済みレコードの更新 API を提供しない。
+- 登録済みレコードの削除 API を提供しない。
+- タグの追加、変更、削除を行う API を提供しない。
+- 登録済みレコードを新しい内容で上書きしない。
+- 通常のアプリケーション処理では、履歴を追記専用として扱う。
 
-```typescript
-type ConflictResolutionPolicy = {
-  acceptLocal?: boolean;      // Keep local changes
-  acceptRemote?: boolean;     // Take remote changes
-  manual?: (conflicts: PathInRepo[]) => Promise<void>;  // Custom resolution
-};
-```
+この制約はクライアント側だけでなく、サーバー側で強制する。
 
-Conflicted paths are returned in `SyncStatus` array for manual intervention.
+同じコミットハッシュが再度送信された場合の扱いは、実装時に明示する。少なくとも、既存の履歴レコードを変更してはならない。重複登録を許す場合は、別の登録イベントとして新規レコードを追加する。重複登録を禁止する場合は、既存レコードを変更せずに重複エラーまたは既登録応答を返す。
 
----
+### 6.2 不変性の範囲
 
-## Common Tasks for Agents
+ここで保証する不変性は、通常のサービス API から登録済み履歴を編集・削除できないことである。
 
-### Adding a New Command
+ファイルに追記するだけの実装では、サーバー管理者による直接改変、ストレージ障害、バックアップ消失などまでは防げない。より強い改ざん検知が必要になった場合は、履歴レコード間のハッシュ連鎖や外部へのチェックポイント公開などを別途検討する。
 
-1. Add case in `cmd.ts` switch statement
-2. Implement handler function (follow `clone()`, `commit()` pattern)
-3. Add corresponding method to `Sync` class if needed
-4. Add test in `test/*.ts`
+## 7. タグ
 
-### Modifying Sync Logic
+タグは、従来のリポジトリ名に代わる、ゆるい分類手段とする。
 
-- Core algorithm: `sync()` in `sync.ts`
-- Conflict detection: happens during merge in `git.ts`
-- Object storage: implement new `ObjectStore` for alternate backends
+### 7.1 基本ルール
 
-### Extending Type System
+- 1つの履歴レコードに複数のタグを付けられる。
+- タグは履歴登録時に指定する。
+- タグの一覧を事前登録する必要はない。
+- 利用者は自由にタグ名を指定できる。
+- タグはコミットオブジェクトのハッシュ計算に含めない。
+- 登録済みレコードのタグは変更できない。
+- タグが同じでも、コミット間に親子関係があるとは限らない。
+- タグが異なっていても、同じコミットグラフに属する場合がある。
 
-1. Define branded type in `types.ts`
-2. Add validation function (`isX()` and `asX()`)
-3. Use in function signatures for compile-time safety
+例：
 
-### Debugging
+- `acepad`
+- `スマホ開発`
+- `実験結果`
+- `授業用`
+- `prototype`
 
-Enable verbose output:
-```typescript
-// In sync.ts, top of file:
-let verbose = true;  // Log all object reads/writes
-```
+### 7.2 タグの表記
 
----
+初期実装では、タグ名を完全一致で扱う。大文字・小文字の統一や表記揺れの自動補正は必須としない。
 
-## Important Constraints
+タグの最大長、最大個数、文字種、重複タグの扱いは実装時に定め、サーバーで検証する。タグの登録によって極端に大きなデータが作られないよう制限する。
 
-1. **Circular dependencies prohibited**: Respect the import graph (types → utils → core classes)
-2. **Node.js API only**: No DOM/browser APIs in core `sync.ts`, `git.ts`, `objects.ts` (must remain isomorphic)
-3. **Immutable types**: Commit hashes, tree entries are never mutated in-place (always create new objects)
-4. **Server protocol**: HTTP-based (see `webapi.ts` for implementation details)
+### 7.3 タグによる検索
 
----
+履歴検索 API は、タグを指定して履歴をフィルタできるようにする。
 
-## Testing Strategy
+最低限、以下をサポートする。
 
-- Unit tests in `test/*.ts` compiled to `js/test/*.ts`
-- Run with `npm run test`
-- Covers:
-  - Index file reading/writing
-  - Git object model (blobs, trees, commits)
-  - Branch operations
-  - Merge conflict detection
+- **OR 検索**：指定したタグのうち、いずれかを持つ履歴
+- **AND 検索**：指定したすべてのタグを持つ履歴
 
-**Important**: Tests are run via Node.js CLI, not in browser. Use `@types/node` APIs freely in tests.
+タグを指定しない場合は、通常の全体履歴を取得する。
 
----
+履歴件数が増えることを想定し、ページネーションと安定した並び順を設ける。基本の並び順はサーバー登録時刻の降順とし、同時刻の場合の順序も決定的にする。
 
-## References
+タグは分類・検索用のメタデータであり、アクセス制御や秘密保持の仕組みではない。
 
-- `.gsync/` directory structure: See `constants.ts` for file paths
-- Remote config format: `REMOTE_CONF_FILE` in constants
-- Server API: `PHPClientFactory` in `webapi.ts` (HTTP endpoints)
-- Ignore patterns: Uses `ignore` npm package (`.gitignore` compatible)
+## 8. クライアントの責務
 
----
+クライアントはオブジェクトの取得・生成・送信と、コミットグラフの管理を担当する。
 
-## Performance Notes
+- 任意のコミットハッシュを起点にクローンする。
+- Commit、Tree、Blob を解析する。
+- ローカルファイルを復元する。
+- ファイル変更から必要なオブジェクトを生成する。
+- 親コミットを指定して新しいコミットを作成する。
+- 必要なオブジェクトをサーバーへ送信する。
+- 履歴メタデータとタグを登録する。
+- タグを指定して履歴を検索する。
 
-1. **Object store caching**: Object lookups are cached in-memory; invalidate when writing
-2. **Index file parsing**: Synchronous read of `index` file; keep small for performance
-3. **Tree diffing**: O(n) per sync; complex tree structures may be slow
-4. **Blob streaming**: Large files (>10MB) should use chunked reads
+サーバーはブランチ、HEAD、作業ディレクトリを管理しない。クライアント側では必要に応じてローカルのブランチや HEAD に相当する概念を実装してよい。
 
----
+### 8.1 クローン
 
-## Common Pitfalls
+クローンは任意のコミットハッシュを起点として行う。
 
-- ❌ Using plain string instead of branded type → compile error (good!)
-- ❌ Forgetting to validate hash input → runtime error in object store
-- ❌ Mutating commit entries in-place → breaks hash consistency
-- ❌ Blocking on network I/O synchronously → hangs the UI (browser mode)
-- ❌ Missing test case for new command → merge conflicts later
+クライアントは対象コミットから親コミットをたどり、復元に必要なオブジェクトを取得する。取得範囲や履歴の深さを制限できる設計が望ましい。
 
----
+タグ検索結果はコミットの一覧であり、それだけでクローンに必要なオブジェクトの完全な集合を表すものではない。
 
-## Related Projects
+### 8.2 コミット登録手順
 
-- **pnode-mono**: Parent monorepo; see `AGENTS.md` for build system and workspace layout
-- **AcePad**: Frontend editor consuming gsync; see documentation for integration points
+基本的な処理順序は次のとおり。
+
+1. ローカル変更から Blob、Tree、Commit を生成する。
+2. 新規オブジェクトをサーバーに登録する。
+3. サーバー側でハッシュと内容の整合性を確認する。
+4. コミットハッシュに対する署名を生成する。
+5. タグを指定して履歴メタデータを登録する。
+6. 登録結果を受け取る。
+
+オブジェクト登録が成功しても履歴登録が失敗する可能性がある。クライアントはこの状態を扱えるようにする。履歴に登録されていないオブジェクトは、他の利用者の履歴一覧に自動的には表示されない。
+
+## 9. 公開履歴とアクセス方針
+
+当面は誰でもコミット履歴を登録できるようにする。リポジトリ単位のアクセス権限、管理者パスワード、リポジトリごとの API キーは設けない。
+
+公開鍵は投稿者識別と署名検証に利用するが、投稿許可の判定には利用しない。
+
+共有ストアのデータは、原則としてすべての利用者が参照できるものとして扱う。タグによってデータの公開範囲を制限してはならない。
+
+誰でも投稿できるため、サーバーには最低限、以下の対策を設ける。
+
+- リクエストサイズとオブジェクトサイズの上限
+- タグ数・タグ長の上限
+- リクエスト頻度や投稿頻度の制限
+- 入力検証とエラー処理
+- ストレージ使用量の監視
+- 不正データや異常なリクエストへの対策
+
+これらの制限は、コミット履歴の編集・削除を許可するものではない。将来、利用者が増えた場合には投稿制限や追加の運用方針を検討する。
+
+## 10. 保持・削除・ガベージコレクション
+
+オブジェクトは複数のコミットや利用者から参照される可能性がある。
+
+そのため、初期実装では自動的なガベージコレクションを行わない方針とする。参照関係を十分に把握せずにオブジェクトを削除すると、他の利用者の履歴やクローンを壊すためである。
+
+履歴メタデータは追記専用であり、通常の API から削除できない。
+
+将来、ストレージ容量の制約に対応する必要が生じた場合は、履歴の不変性と共有オブジェクトへの参照関係を踏まえて、アーカイブや保持ポリシーを別途設計する。
+
+## 11. 実装方針
+
+実装時には、まず既存の `gsync` クライアントとサーバーのコードを確認する。
+
+- 既存コードを確認せずに、API や保存形式を決めつけない。
+- 既存の `KeyPair` 実装があれば再利用を検討する。
+- リポジトリ単位の処理は、必要性を再評価して削除する。
+- オブジェクト保存と履歴登録を明確に分離する。
+- 履歴登録 API は追記専用にする。
+- ハッシュ検証と署名検証をサーバー側で実施する。
+- タグ検索とページネーションを設計する。
+- サーバーの履歴保存形式は、同時アクセス時の整合性と将来の件数増加を考慮する。
+- 仕様で未決定の事項は、既存実装を確認したうえで最小限の設計判断を行い、判断内容を記録する。
+
+## 12. 初期実装で明確にする事項
+
+実装を進める際には、以下の詳細を確定する。
+
+1. オブジェクト形式とハッシュアルゴリズム
+2. 署名方式、署名対象の正確なバイト列、フォーマットのバージョニング
+3. 同じコミットハッシュの履歴登録を重複許可するか
+4. タグの文字種・長さ・最大個数・重複規則
+5. 履歴 API のページネーション方式と並び順
+6. 履歴ストレージの形式と同時書き込み時の整合性
+7. オブジェクト登録後に履歴登録が失敗した場合の再試行方法
+8. サイズ制限・レート制限の具体的な値
+9. クライアントがクローン時に取得する履歴範囲とオブジェクト範囲
+
+これらの詳細は、決定した内容を実装とドキュメントの両方に反映する。
+
+## 13. AI エージェントへの作業指示
+
+この仕様書に従い、既存コードを調査したうえで実装する。
+
+実装は小さな単位に分割し、各段階でテストする。まずオブジェクト保存、次に追記専用の履歴登録、署名検証、タグ検索、クライアント側のクローン・コミット処理の順に進める。
+
+特に以下を守る。
+
+- リポジトリ単位の概念を新たに導入しない。
+- 履歴メタデータの更新・削除 API を実装しない。
+- タグを後から変更する機能を実装しない。
+- コミットオブジェクトの内容と履歴メタデータを混同しない。
+- 公開鍵による署名と投稿権限を混同しない。
+- 共有オブジェクトを、他の利用者から参照されている可能性を無視して削除しない。
+- 仕様にない大規模な機能や複雑な認証機構を独断で追加しない。
+- 実装上の判断、未対応項目、テスト結果を明示する。
+
+完成条件は、共有オブジェクトの登録・取得、任意のコミットからのクローン、新しいコミットの登録、公開鍵による署名検証、タグ付き履歴の追記、タグによる検索が一連の流れとして動作し、登録済み履歴が通常の API から編集・削除できないことである。

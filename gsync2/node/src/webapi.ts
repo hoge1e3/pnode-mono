@@ -1,6 +1,6 @@
 import { KeyPair } from './keypair.js';
 import { ObjectEntry } from './objects.js';
-import { asHash, BranchName, APIConfig, Hash, PHPTimestamp, asFilePath, FilePath } from './types.js';
+import { asHash, APIConfig, Hash, PHPTimestamp, asFilePath, FilePath } from './types.js';
 import { dateToPhpTimestamp, phpTimestampToDate, toBase64,join } from './util.js';
 import * as fs from "fs";
 export interface WebApiFactory<I,C,W extends WebApi<C>>{
@@ -17,6 +17,12 @@ export interface Timeline{
   public_key: SubjectPublicKeyInfo;
   signature: Signature;
 }
+type RawTimeline={
+  time:number;
+  hash:string;
+  public_key:string;
+  signature:string;
+};
 export interface WebApi<C> {
   config: C;
   //createRepository(): Promise<{ repo_id: string }>;
@@ -28,9 +34,9 @@ export interface WebApi<C> {
   //downloadSince(since?: Date): Promise<{objects:ObjectEntry[],newest:Date}>;
   downloadObjects(hashList: Hash[]): Promise<ObjectEntry[]>;
   getTimeLine(after:Date,before: Date):Promise<Timeline[]>;
-  commit(t:Timeline):Promise<void>;
+  commit(hash:Hash):Promise<void>;
 }
-type Actions=/*"create"|*/"upload"|"download"|"get_timeline"|"commit";//get_head"|"set_head";
+type Actions=/*"create"|*/"upload"|"download"|"timeline"|"commit";//get_head"|"set_head";
 type StringifiedObject={ hash: Hash; content: string, mtime?:PHPTimestamp };
 function keyDir():FilePath {
   const e=process.env;
@@ -112,9 +118,35 @@ export class PHPClient implements WebApi<APIConfig> {
     return objects;
   }
   async getTimeLine(after:Date,before: Date):Promise<Timeline[]>{
-
+    const res=await this.post("timeline", {
+      after: dateToPhpTimestamp(after),
+      before: dateToPhpTimestamp(before),
+    });
+    const rows=(res.timeline||[]) as RawTimeline[];
+    return rows.map((row)=>({
+      hash: asHash(row.hash),
+      time: phpTimestampToDate(row.time as PHPTimestamp),
+      public_key: row.public_key as SubjectPublicKeyInfo,
+      signature: row.signature as Signature,
+    }));
   }
-  async commit(t:Timeline):Promise<void>{
-
+  private async exportSPKIBase64():Promise<SubjectPublicKeyInfo> {
+    const spki=await crypto.subtle.exportKey("spki", this.keyPair.publicKey);
+    return Buffer.from(spki).toString("base64") as SubjectPublicKeyInfo;
+  }
+  private async signHashBase64(hash:Hash):Promise<Signature> {
+    const sig=await crypto.subtle.sign(
+      {name:"Ed25519"},
+      this.keyPair.privateKey,
+      Buffer.from(hash, "utf-8"),
+    );
+    return Buffer.from(sig).toString("base64") as Signature;
+  }
+  async commit(hash:Hash):Promise<void>{
+    await this.post("commit", {
+      hash,
+      public_key: await this.exportSPKIBase64(),
+      signature: await this.signHashBase64(hash),
+    });
   }
 }

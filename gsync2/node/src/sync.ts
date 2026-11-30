@@ -1,15 +1,14 @@
 import {promises as fs} from 'fs';
 import * as path from 'path';
-import { BranchName, Hash,FilePath, asFilePath, State, APIConfig} from './types.js';
+import { Hash,FilePath, asFilePath, State, APIConfig, asLocalRef} from './types.js';
 import { ObjectStore,ObjectEntry, ObjectValue, factory as objectStoreFactory, FMTStorage } from './objects.js';
 import { REMOTE_CONF_FILE } from './constants.js';
 import { dateToPhpTimestamp, exists, phpTimestampToDate } from './util.js';
-import { PHPClientFactory, WebApi } from './webapi.js';
+import { PHPClientFactory, Timeline, WebApi } from './webapi.js';
 import { Repo } from './git.js';
 
 export const GIT_DIR_NAME=".gsync";
 const apiFactory=new PHPClientFactory();// TODO: firebase etc.
-let verbose=false;
 export class SyncFactory {
     constructor(public gitDir: FilePath){}
     async readConfig(): Promise<APIConfig> {
@@ -97,6 +96,87 @@ export class Sync {
     }
     readConfig(){
         return this.factory.readConfig();
+    }
+    /*async getRemoteHead(branch: BranchName): Promise<Hash|null> {
+        const localHash=await this.repo.readHead(asLocalRef(branch));
+        if (!localHash) {
+            return null;
+        }
+        return await this.findLatestTimelineDescendant(localHash);
+    }*/
+    /*async setRemoteHead(_branch: BranchName, _current:Hash, next:Hash): Promise<void> {
+        const api=await this.getWebApi();
+        await api.commit(next);
+    }
+    async addRemoteHead(_branch: BranchName, next:Hash): Promise<void> {
+        const api=await this.getWebApi();
+        await api.commit(next);
+    }*/
+    async getRemoteHeadsFrom(base: Hash): Promise<Timeline[]> {
+        // FIXME: タイムラインを取得し、「親をたどってbaseにたどり着くすべてのコミット」の中から、
+        //        「子がいないコミット」をすべて取得してTimelineの配列で返す。
+        const api=await this.getWebApi();
+        let after=new Date(0);
+        try {
+            const baseCommit=await this.repo.readCommit(base);
+            after=baseCommit.author.date;
+        } catch (_e) {
+            // base commit is not available locally, so fall back to full timeline scan
+        }
+        const timeline=await api.getTimeLine(after, new Date());
+        const candidates=new Map<Hash, number>();
+        const memo=new Map<Hash, boolean>();
+        for (const item of timeline) {
+            if (!(await this.isDescendant(item.hash, base, memo))) {
+                continue;
+            }
+            const t=item.time.getTime();
+            const prev=candidates.get(item.hash);
+            if (prev===undefined || t>prev) {
+                candidates.set(item.hash, t);
+            }
+        }
+        if (candidates.size===0) {
+            return null;
+        }
+        let max=-1;
+        for (const t of candidates.values()) {
+            if (t>max) {
+                max=t;
+            }
+        }
+        const newest=[...candidates.entries()]
+            .filter(([, t])=>t===max)
+            .map(([hash])=>hash);
+        if (newest.length>1) {
+            throw new Error(`Ambiguous remote head for ${base}: ${newest.join(", ")}`);
+        }
+        return newest[0];
+    }
+    private async isDescendant(hash: Hash, base: Hash, memo: Map<Hash, boolean>): Promise<boolean> {
+        if (hash===base) {
+            memo.set(hash, true);
+            return true;
+        }
+        const cached=memo.get(hash);
+        if (cached!==undefined) {
+            return cached;
+        }
+        let commit;
+        try {
+            commit=await this.repo.readCommit(hash);
+        } catch (_e) {
+            memo.set(hash, false);
+            return false;
+        }
+        for (const parent of commit.parents) {
+            if (await this.isDescendant(parent, base, memo)) {
+                memo.set(hash, true);
+                return true;
+            }
+        }
+        memo.set(hash, false);
+        return false;
     }
     /*async downloadObjects(ignoreState:IgnoreState="none"): Promise<void> {
         const state = await this.readState();

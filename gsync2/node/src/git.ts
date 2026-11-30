@@ -544,6 +544,7 @@ export class Repo {
       }
     }
   }
+  /*
   async getCurrentBranchName(): Promise<BranchName> {
     const headPath = this.headPath();
     const content = await fs.readFile(headPath, 'utf8');
@@ -556,7 +557,7 @@ export class Repo {
       throw new Error("detached HEAD!!");
       //return null;
     }
-  }
+  }*/
   headPath() {
     return join(this.gitDir, 'HEAD');
   }
