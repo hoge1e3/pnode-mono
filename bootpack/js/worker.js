@@ -20,7 +20,14 @@ export async function boot({ fstab, main, id }) {
         }
         Error.stackTraceLimit = 100;
         console_client();
-        const mod = await pNode.importModule(FS.get(main));
+        const mainF = FS.get(main);
+        const mainFA = mainF.async();
+        if (!await mainFA.exists()) {
+            throw new Error(mainF + " is not existent.");
+        }
+        if (await mainFA.isDir())
+            await mainFA.ls();
+        const mod = await pNode.importModule(mainF);
         const srv = {};
         const rev_cli = rpc.proxy.client(self, id);
         for (let k in mod) {

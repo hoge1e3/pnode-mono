@@ -24,7 +24,14 @@ export async function boot({
 
     Error.stackTraceLimit=100;
     console_client();
-    const mod:any=await pNode.importModule(FS.get(main));
+    const mainF=FS.get(main);
+    const mainFA = mainF.async();
+    if (!await mainFA.exists()) {
+        throw new Error(mainF+" is not existent.");
+    }
+    if (await mainFA.isDir()) await mainFA.ls();
+    
+    const mod:any=await pNode.importModule(mainF);
     const srv:{[key:string]:(...a:any[])=>any}={};
     const rev_cli=rpc.proxy.client(self, id);
     for(let k in mod){

@@ -116,6 +116,12 @@ export async function runMenu(k, v) {
         await getMountPromise();
         await splash("disk ready", sp);
         const mainF = fixrun(FS.get(main));
+        const mainFA = mainF.async();
+        if (!await mainFA.exists()) {
+            throw new Error(mainF + " is not existent.");
+        }
+        if (await mainFA.isDir())
+            await mainFA.ls();
         process.env.boot = mainF.path();
         await splash("start " + process.env.boot, sp);
         const mod = await pNode.importModule(mainF);
