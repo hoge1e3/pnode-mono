@@ -44,11 +44,7 @@ export function client(
             }
             //const t=args.map((a:any)=>transfers.get(a))
             return (...args:any[])=>{
-              const transfer=args.reduce(
-                ((tr:any[],a:any)=>
-                [...(tr||[]),
-                ...transfers.get(a)??[]]),
-                []);
+              const transfer=buildTransfer(args);
               return c.run(p,{args},transfer);
             }
         }
@@ -61,7 +57,14 @@ export function transfer<T>(o: T, trans = [o] as any[]){
   transfers.set(o,trans);
   return o;
 }
-
+export function buildTransfer(args:any[]){
+  const transfer=args.reduce(
+                ((tr:any[],a:any)=>
+                [...(tr||[]),
+                ...transfers.get(a)??[]]),
+                []);
+  return transfer;
+}
 type PeerParamBase={
     channel: string, 
     service:{[key:string]: Function},      

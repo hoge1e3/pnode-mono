@@ -1,5 +1,8 @@
-import { Handler, isReadyRequest, isRequest, Message, Messagable, isMessegable, MessageHandler, ReadyResponse, Success, Fail } from "./types.js";
-
+import { Handler, isReadyRequest, isSuccess,isRequest, 
+Message, Messagable, isMessegable, MessageHandler, 
+ReadyResponse, Success, Fail, 
+Config, isConfig } from "./types.js";
+import {buildTransfer} from "./proxy.js";
 const debug=console.log.bind(console);
 //const debug=((...args:any[])=>false);
 export class Server {
@@ -50,20 +53,30 @@ export class Server {
             const d=e.data;
             const id=d.id;
             const respond=(m:Success|Fail|ReadyResponse)=>{
+                const transfer=isSuccess(m)?
+                      buildTransfer([m.result]):[];
+                this.debug("Respond with transfer", transfer);
                 if (e.source) {
                     // Iframe
                     e.source.postMessage(m,{
                         targetOrigin: e.origin,
+                        transfer,
                     });    
                 } else {
                     // Worker
                     this.debug("Worker respond", m );
-                    this.target.postMessage(m);
+                    this.target.postMessage(m,{transfer});
                 }
             };
             const context={id,channel};
             this.debug("SERVER RECV",e, d.channel, channel);
             if (d.channel!==channel) return; 
+            if (isConfig(d)) {
+              (this as any)[d.key]=d.value;
+              //respond({type:"success",result:true});
+              this.debug("Config",d);
+              return;
+            }
             if (e.origin && !allowOrigin.includes(e.origin)) {
                 console.error("Invalid origin", e.origin);
                 sendError(new Error(`Invalid origin: ${e.origin}`));

@@ -14,7 +14,15 @@ export function isMessegable(m:any): m is Messagable{
     typeof m.removeEventListener==="function" &&
     typeof m.postMessage==="function";
 }
-export type Message=(Request|Success|Fail|ReadyRequest|ReadyResponse);
+export type Message=(Request|Success|Fail|ReadyRequest|ReadyResponse|Config);
+export type Config=Context&{
+  type:"config",
+  key:string,
+  value:any,
+};
+export function isConfig(m:Message):m is Config{
+    return m.type==="config";
+}
 export type Request=Context&{
     type: "request",
     path: string,
