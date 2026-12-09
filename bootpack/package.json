@@ -16,7 +16,7 @@
   "description": "",
   "dependencies": {
     "@hoge1e3/sfile": "^2.0.1",
-    "@hoge1e3/rpc": "^2.0.1",
+    "@hoge1e3/rpc": "^2.0.2",
     "petit-node": "^2.0.1",
     "mutable-promise": "^1.1.15"
   },
