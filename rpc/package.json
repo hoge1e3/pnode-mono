@@ -1,5 +1,6 @@
 {
   "type": "module",
+  "types": "./js/index.d.ts",
   "name": "@hoge1e3/rpc",
   "version": "2.0.2",
   "description": "RPC with Proxy object",

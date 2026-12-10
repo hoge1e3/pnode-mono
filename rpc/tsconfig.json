@@ -7,6 +7,7 @@
       "lib": ["es2022"],
       // TSのモジュールはES Modulesとして出力
       "module": "esnext",
+      "declaration": true,
       //"allowImportingTsExtensions": true,
       //"noEmit": true,
       "moduleResolution": "node",

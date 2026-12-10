@@ -34,6 +34,7 @@ import { loadCDN, retryloadCDN } from "./cdn.js";
 import { bind } from "./ESModuleGenerator.js";
 import { AstCache } from "./AstCache.js";
 import MutablePromise from "mutable-promise";
+import * as rpc from "@hoge1e3/rpc";
 
 declare let globalThis:any;
 //declare let global:any;
@@ -180,6 +181,7 @@ export function createInstance(_globalThis:any, astCache:AstCache):PNode {
                 "pnode:chai": chai,
                 "pnode:jszip": JSZip,
                 "pnode:espree": espree,
+                "@hoge1e3/rpc": rpc,
             };
             this.builtInAliases=builtInAliases;
             this.dupNodePrefix(["fs","os","path","process","buffer","assert","util","url",

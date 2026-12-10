@@ -1,0 +1,24 @@
+【最重要】
+- クライアントの履歴API実装が未完成：getTimeLine と commit が空実装です（node/src/webapi.ts:114, node/src/webapi.ts:117）。
+- サーバー非管理（branch/HEADなし）仕様への移行が未完：クライアント側が依然として getRemoteHead/addRemoteHead 前提で動いており、該当実装はコメントアウト済みです（node/src/cmd.ts:427, node/src/cmd.ts:434, node/src/sync.ts:132）。
+→getRemoteHeadの代わりに、タイムラインから「現在のコミットに辿れる最も新しいコミット」を探索する。もし複数あったら.... とりあえずエラーでいいです。
+
+【たぶん要修正】
+- クライアント/サーバーの履歴API名が不一致：クライアントは get_timeline を想定、サーバーは timeline を受ける実装です（node/src/webapi.ts:33, php/index.php:45）。
+- 旧仕様の残骸が残っている：create アクションが createRepo() を呼ぶが定義がありません（php/index.php:16）。
+- 任意コミット起点クローンが壊れている：clone 引数のコミットハッシュ活用が不整合で、branch 参照も破綻しています（node/src/cmd.ts:292, node/src/cmd.ts:316）。
+→クローンはコミットハッシュ値のみを引数にとる
+
+【この後作る】
+- タグ機能が未実装：履歴レコードに tags がなく、タグ保存・タグ検証・タグ検索（OR/AND）API がありません（php/index.php:38, php/timeline.php:79、コード全体で tags 定義なし）。
+- 履歴登録時の必須検証が未実装：commit API が hash/public_key/signature をそのまま追記しており、コミット存在確認・ハッシュ整合性・公開鍵/署名検証をしていません（php/index.php:29, php/index.php:42）。
+→タイムライン取得時に、検証して失敗したものがあったら除外する
+- 公開鍵識別の一連動作が未接続：KeyPair はあるが、コミットハッシュ署名生成→送信→サーバー検証の本線に繋がっていません（node/src/keypair.ts:5, node/src/webapi.ts:117）。
+
+【とりあえず放置】
+- オブジェクト登録時のハッシュ検証が未実装：申告ハッシュと受信データから再計算したハッシュ照合、衝突検出、同ハッシュ異内容の拒否がありません（php/utils.php:33, php/utils.php:48）。
+- 履歴検索のページネーション/安定順序が未実装：limit 変数はあるが未使用で、カーソル方式もなく、同時刻時の決定的順序も定義されていません（php/timeline.php:80）。
+- 仕様で要求される制限値が未実装：リクエスト/オブジェクトサイズ上限、タグ個数・長さ制限、レート制限などが未実装です（php/index.php, php/utils.php 全体）。
+- 履歴追記の同時書き込み整合性が弱い：appendはしているがロック制御（flock 等）がなく、同時アクセス時の整合性が不十分です（php/timeline.php:74）。
+- 初期化フローが未完成：init が実質何も初期化していません（SyncFactory.init 呼び出しがコメントアウト）（node/src/cmd.ts:277）。
+→手で修正しました
