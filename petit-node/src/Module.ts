@@ -11,8 +11,11 @@ export function isFileBasedModuleEntry(e:IModuleEntry): e is IFileBasedModuleEnt
 export function isBuiltinModuleEntry(e:IModuleEntry): e is IBuiltinModuleEntry {
     return (e.moduleType()==="Builtin");
 }
+export function isBuiltinPath(path:string):boolean {
+    return !!path.match(/^p?node:/) || builtins.has(path);
+}
 export function resolveModuleEntry(aliases: IAliases, wantModuleType:ImportOrRequire,path:string,base:SFile):IModuleEntry{
-    if (builtins.has(path)) {
+    if (isBuiltinPath(path)) {
         const ent=BuiltinModuleEntry.create(path);
         if (!aliases.cache.getByPath(ent.cacheKey())) throw new Error(`npm '${path}' is not implemented.`);
         return ent;
@@ -21,15 +24,7 @@ export function resolveModuleEntry(aliases: IAliases, wantModuleType:ImportOrReq
         return FileBasedModuleEntry.resolve(wantModuleType, path, base);
     }
     const [main, sub] = NodeModule.parsePath(path);
-    let dir: NodeModule;
-    try {
-        dir = NodeModule.resolve(main, base);
-    } catch(e) {
-        //console.error(e);
-        const ent=BuiltinModuleEntry.create(path);
-        if (aliases.invalidModules.has(ent.cacheKey())) throw new Error(`Module '${path}' not found`);
-        return ent;
-    }
+    const dir: NodeModule = NodeModule.resolve(main, base);
     return FileBasedModuleEntry.fromNodeModule(wantModuleType, dir, sub);
 }
 const cdnConfs=new Map<string, CDNConfig>();

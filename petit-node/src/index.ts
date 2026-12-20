@@ -2,7 +2,7 @@
 
 import * as _FS from "@hoge1e3/fs2";
 import {EventHandler} from "@hoge1e3/events";
-import { Aliases } from "./alias.js";
+import { Aliases, BuiltinModule } from "./alias.js";
 //export { addAlias, addAliases,  getAliases } from "./alias.js";
 import { ESModuleCompiler, traceInvalidImport } from "./ESModule.js";
 export { ESModuleCompiler} from "./ESModule.js";
@@ -20,7 +20,7 @@ import type { AliasHash, BootOptions, Core, ESModuleCompilerHandlers,
     Module, ModuleValue, PNode, PNode_nodef, ScriptingContext, TFS } from "../types/index.js";
 import {require} from "./CommonJS.js";
 export {require, CJSCompiler} from "./CommonJS.js";
-import { BuiltinModuleEntry, CompiledCJS, CompiledESModule, configureCDN, FileBasedModuleEntry, isBuiltinModuleEntry, resolveModuleEntry } from "./Module.js";
+import { BuiltinModuleEntry, CompiledCJS, CompiledESModule, configureCDN, FileBasedModuleEntry, isBuiltinModuleEntry, isBuiltinPath, resolveModuleEntry } from "./Module.js";
 export { CompiledESModule, FileBasedModuleEntry as ModuleEntry } from "./Module.js";
 import { jsToBlobURL } from "./scriptTag.js";
 import { JSZip,} from "@hoge1e3/fs2";
@@ -181,7 +181,7 @@ export function createInstance(_globalThis:any, astCache:AstCache):PNode {
                 "pnode:chai": chai,
                 "pnode:jszip": JSZip,
                 "pnode:espree": espree,
-                "@hoge1e3/rpc": rpc,
+                "pnode:rpc": rpc,
             };
             this.builtInAliases=builtInAliases;
             this.dupNodePrefix(["fs","os","path","process","buffer","assert","util","url",
@@ -229,24 +229,37 @@ export function createInstance(_globalThis:any, astCache:AstCache):PNode {
         //resolveEntry(wantModuleType: ImportOrRequire, path: string|SFile):ModuleEntry;
         //resolveEntry(wantModuleType: ImportOrRequire, path: string, base: string|SFile):ModuleEntry;
         resolveEntry(wantModuleType: ImportOrRequire, path: string|SFile ,base?:string|SFile):IModuleEntry{
-            let mod:IModuleEntry;
             if(base){
                 if (typeof path!=="string") throw invalidSpec();
-                mod=resolveModuleEntry(
+                return resolveModuleEntry(
                     this.aliases,
                     wantModuleType,
                     path,
                     typeof base==="string"?this.getFS().get(base):base
                 );
             } else {
-                if (typeof path==="string") path=this.getFS().get(path);// throw invalidSpec();
-                if(path.isDir()){
-                    mod=FileBasedModuleEntry.fromNodeModule(wantModuleType, new NodeModule(path));
-                }else{
-                    mod=FileBasedModuleEntry.fromFile(path);
+                if (typeof path==="string") {
+                    if (isBuiltinPath(path)) {
+                        return resolveModuleEntry(
+                            this.aliases,
+                            wantModuleType,
+                            path,
+                            this.getFS().get("/"),
+                        );
+                    }
+                    path=this.getFS().get(path);// throw invalidSpec();
                 }
+                if(path.isDir()){
+                    console.warn(`Importing by directory is deprecated: '${path.path()}'.`);
+                    return FileBasedModuleEntry.fromNodeModule(wantModuleType, new NodeModule(path));
+                }
+                return resolveModuleEntry(
+                    this.aliases,
+                    wantModuleType,
+                    path.path(),
+                    path.up()!,
+                );
             }
-            return mod;
         },
         //importModule(path: string|SFile):Promise<ModuleValue>;
         //importModule(path: string, base: string|SFile):Promise<ModuleValue>;
