@@ -1,7 +1,7 @@
 import * as path from "path";
 import { isUtf8Text, Repo, sameExceptCRLF, stripCR } from "./git.js";
 import { GIT_DIR_NAME, Sync, SyncFactory } from "./sync.js";
-import { APIConfig, asFilePath, asHash, asLocalRef, Author, Conflict, FilePath, Hash, PathInRepo, SyncStatus, Conflicted, CloneOptions, ConflictResolutionPolicy, CommitEntry, isHash, IShell } from "./types.js";
+import { APIConfig, asFilePath, asHash, asLocalRef, Author, Conflict, FilePath, Hash, PathInRepo, SyncStatus, Conflicted, CloneOptions, ConflictResolutionPolicy, CommitEntry, isHash, IShell, asBranchName } from "./types.js";
 import { promises as fs } from "fs";
 import { factory as offlineObjectStoreFactory } from "./objects.js";
 import { getSplashScreen } from "./splash.js";
@@ -147,18 +147,18 @@ export class Cli {
         if (this.verbose) console.log(...a);
     }
 
-    async resetHard(targetCommitHash: Hash | undefined) {
+    async resetHard(targetCommitHash: Hash) {
         const gitDir = await this.findGitDir();
         const syncf = new SyncFactory(gitDir);
         const sync = await syncf.load();
         const repo = sync.repo;
         
-        const remoteHead = await sync.repo.getHead();
+        /*const remoteHead = await sync.repo.getHead();
         if (!remoteHead) throw new Error(`No remote HEAD for branch '${branch}'`);
-
-        const localRef = asLocalRef(branch);
-        const localCommitHash = await repo.readHead(localRef);
-        const remoteCommit = await repo.readCommit(remoteHead);
+        */
+        const localRef = asLocalRef("main");
+        const localCommitHash = await repo.getCurremtCommitHash();
+        const remoteCommit = await repo.readCommit(targetCommitHash);
         const remoteTree = await repo.readTree(remoteCommit.tree);
 
         if (localCommitHash) {
@@ -172,8 +172,8 @@ export class Cli {
 
         // clear merge state and set local ref to remote
         await repo.writeMergeHead();
-        await repo.updateHead(localRef, remoteHead);
-        await this.echo(`Reset '${branch}' to remote ${remoteHead}`);
+        await repo.updateHead(localRef, targetCommitHash);
+        await this.echo(`Reset to remote ${targetCommitHash}`);
         return;
     }
 
@@ -329,9 +329,7 @@ export class Cli {
         if (!await exists(repo.headPath())) {
             await repo.setCurrentBranchName(asBranchName("main"));
         }
-        //const branch = await repo.getCurrentBranchName();
-        const ref = asLocalRef(/*branch*/);
-        const curCommitHash = await repo.readHead(ref);
+        const curCommitHash = await repo.getCurremtCommitHash();
         this.debug("curCommitHash", curCommitHash);
         // even commit is failed unless online 
         const curCommit = curCommitHash ? await repo.readCommit(curCommitHash) : null;
@@ -347,7 +345,7 @@ export class Cli {
         this.debug("newCommitTreeHash", newCommitTreeHash);
         const MERGE_HEAD = await repo.readMergeHead();
         if (!MERGE_HEAD && curCommit && curCommit.tree === newCommitTreeHash) {
-            await this.echo(branch, ": Nothing changed");
+            await this.echo("Nothing changed");
             return curCommitHash!;
         }
         let isMobile: RegExpMatchArray | null = null;
@@ -364,8 +362,8 @@ export class Cli {
             tree: newCommitTreeHash
         });
         if (MERGE_HEAD) await repo.writeMergeHead();
-        this.debug("New commit for", branch, ": ", newCommitHash);
-        await repo.updateHead(ref, newCommitHash);
+        this.debug("New commit :", newCommitHash);
+        await repo.updateHead2(newCommitHash);
         return newCommitHash;
     }
 
@@ -390,7 +388,7 @@ export class Cli {
     async lastCommitHash():Promise<Hash|null>{
         const gitDir = await this.findGitDir();
         const repo = await this.offlineRepo(gitDir);
-        const localRef = asLocalRef(/*branch*/);
+        const localRef = asLocalRef("main");
         const commitHash = await repo.readHead(localRef);
         return commitHash;
    }

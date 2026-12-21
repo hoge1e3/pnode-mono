@@ -83,16 +83,14 @@ export function asFilename(s:string) {
   if (!isFilename(s)) throw new Error(`${s} is not a filename`);
   return s;
 }
-/*const SymBranch=Symbol("branch");
 export function isBranchName(s:string): s is BranchName{
-  return true;
+  return s==="main";
 }
 export function asBranchName(s:string) {
   if (!isBranchName(s)) throw new Error(`${s} is not a branch name`);
   return s;
 }
-export type BranchName=string&{[SymBranch]:undefined};
-*/
+export type BranchName="main";
 const SymRef=Symbol("ref");
 export function isRef(s:string): s is Ref{
   return !!s.match(/^refs\//);
@@ -104,8 +102,8 @@ export function asRef(s:string) {
 /*export function asLocalRef(s:BranchName):Ref {
   return asRef(`refs/heads/${s}`);
 }*/
-export function asLocalRef():Ref {
-  return asRef(`refs/heads/main`);
+export function asLocalRef(branch:BranchName):Ref {
+  return asRef(`refs/heads/${branch}`);
 }
 
 export type Ref=string&{[SymRef]:undefined};

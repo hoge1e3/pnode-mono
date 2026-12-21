@@ -337,6 +337,10 @@ export class Repo {
       }
     }
   }
+  async updateHead2(hash:Hash):Promise<void>{
+    const ref=asLocalRef("main");
+    return this.updateHead(ref,hash);
+  }
   async updateHead(ref: Ref, hash: Hash): Promise<void> {
     const fullPath = path.join(this.gitDir, ref);
     const dirPath = path.dirname(fullPath);
@@ -539,24 +543,12 @@ export class Repo {
       }
     }
   }
-  /*
   async getCurrentBranchName(): Promise<BranchName> {
-    const headPath = this.headPath();
-    const content = await fs.readFile(headPath, 'utf8');
-
-    const match = content.match(/^ref: refs\/heads\/(.+)\s*$/);
-    if (match) {
-      return asBranchName(match[1]); // 例: "main"
-    } else {
-      // detached HEAD の場合（SHA-1直書き）
-      throw new Error("detached HEAD!!");
-      //return null;
-    }
-  }*/
+    return "main";
+  }
   headPath() {
     return join(this.gitDir, 'HEAD');
   }
-
   async setCurrentBranchName(branch:BranchName): Promise<void> {
     const headPath = this.headPath();
     const refPath = asLocalRef(branch);
@@ -835,11 +827,14 @@ export class Repo {
     await walk(asFilePath(headsDir));
     return branches;
   }
-
-  async hasUncommittedChanges(): Promise<boolean> {
+  async getCurremtCommitHash(): Promise<Hash|null> {
     const branch = await this.getCurrentBranchName();
     const ref = asLocalRef(branch);
     const curCommitHash = await this.readHead(ref);
+    return curCommitHash;
+  }
+  async hasUncommittedChanges(): Promise<boolean> {
+    const curCommitHash=await this.getCurremtCommitHash();
     if (!curCommitHash) return false;
     const curCommit = await this.readCommit(curCommitHash);
     const saveIndexFile = this.objectStore.useIndexFile();
