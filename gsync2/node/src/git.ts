@@ -77,11 +77,6 @@ export class Repo {
     return hash;
   }
 
-  /*async hashObject(type: ObjectType, content: Buffer): Promise<Hash> {
-    const header = `${type} ${content.length}\0`;
-    const store = Buffer.concat([Buffer.from(header), content]);
-    return asHash( await sha1Hex(store) );// crypto.createHash('sha1').update(store).digest('hex')
-  }*/
 
   async readBlobAsText(hash: Hash): Promise<string> {
     const { type, content } = await this.readObject(hash);

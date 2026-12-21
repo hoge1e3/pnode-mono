@@ -97,21 +97,7 @@ export class Sync {
     readConfig(){
         return this.factory.readConfig();
     }
-    /*async getRemoteHead(branch: BranchName): Promise<Hash|null> {
-        const localHash=await this.repo.readHead(asLocalRef(branch));
-        if (!localHash) {
-            return null;
-        }
-        return await this.findLatestTimelineDescendant(localHash);
-    }*/
-    /*async setRemoteHead(_branch: BranchName, _current:Hash, next:Hash): Promise<void> {
-        const api=await this.getWebApi();
-        await api.commit(next);
-    }
-    async addRemoteHead(_branch: BranchName, next:Hash): Promise<void> {
-        const api=await this.getWebApi();
-        await api.commit(next);
-    }*/
+    
     async getRemoteHeadsFrom(base: Hash): Promise<Timeline[]> {
         // FIXME: タイムラインを取得し、「親をたどってbaseにたどり着くすべてのコミット」の中から、
         //        「子がいないコミット」をすべて取得してTimelineの配列で返す。
@@ -178,51 +164,6 @@ export class Sync {
         memo.set(hash, false);
         return false;
     }
-    /*async downloadObjects(ignoreState:IgnoreState="none"): Promise<void> {
-        const state = await this.readState();
-        const api=await this.getWebApi();
-        const since=  ignoreState==="all" ? new Date(0):
-              ignoreState==="max_mtime" ? await maxMtime(await this.getObjectStore()):
-              phpTimestampToDate(state.downloadSince);
-        const {newest,objects} = await api.downloadSince(since);
-        const newDownloadSince = dateToPhpTimestamp(newest);
-        const objectStore=await this.getObjectStore();
-        let downloaded=0, skipped=0;
-        for (const { hash, content } of objects) {
-            asHash(hash);
-            downloaded++;
-            if (await objectStore.has(hash)) {
-                skipped++;
-            } else {
-                await objectStore.put(hash,  content);
-            }
-        }
-        console.log(downloaded," objects downloaded. ",skipped," objects skipped.");
-        
-        await this.writeState({ uploadSince: state.uploadSince, downloadSince: newDownloadSince });
-
-    }*/
-    /*async hasRemoteHead(branch: BranchName):Promise<boolean> {
-        const api=await this.getWebApi();
-        const data = await api.getHead(branch);
-        return !!data;
-    }*/
-
-    /*
-    async getRemoteHead(branch: BranchName): Promise<Hash|null> {
-        const api=await this.getWebApi();
-        const hash = await api.getHead(branch);
-        if (verbose) console.log(`HEAD of '${branch}': ${hash ?? '(not set)'}`);
-        return hash;
-    }
-    async setRemoteHead(branch: BranchName, current:Hash, next:Hash): Promise<void> {
-        const api=await this.getWebApi();
-        await api.setHead(branch, current, next);
-    }
-    async addRemoteHead(branch: BranchName, next:Hash): Promise<void> {
-        const api=await this.getWebApi();
-        await api.addHead(branch, next);
-    }*/
 }
 
 export class DownloadableObjectStore implements ObjectStore {
