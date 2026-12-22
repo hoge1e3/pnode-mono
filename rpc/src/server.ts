@@ -55,7 +55,7 @@ export class Server {
             const respond=(m:Success|Fail|ReadyResponse)=>{
                 const transfer=isSuccess(m)?
                       buildTransfer([m.result]):[];
-                this.debug("Respond with transfer", transfer);
+                this.debug("Respond with transfer", transfer.length);
                 if (e.source) {
                     // Iframe
                     e.source.postMessage(m,{
