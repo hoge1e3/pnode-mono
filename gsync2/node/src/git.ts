@@ -827,14 +827,14 @@ export class Repo {
     await walk(asFilePath(headsDir));
     return branches;
   }
-  async getCurremtCommitHash(): Promise<Hash|null> {
+  async getCurrentCommitHash(): Promise<Hash|null> {
     const branch = await this.getCurrentBranchName();
     const ref = asLocalRef(branch);
     const curCommitHash = await this.readHead(ref);
     return curCommitHash;
   }
   async hasUncommittedChanges(): Promise<boolean> {
-    const curCommitHash=await this.getCurremtCommitHash();
+    const curCommitHash=await this.getCurrentCommitHash();
     if (!curCommitHash) return false;
     const curCommit = await this.readCommit(curCommitHash);
     const saveIndexFile = this.objectStore.useIndexFile();

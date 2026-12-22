@@ -97,6 +97,14 @@ export class Sync {
     readConfig(){
         return this.factory.readConfig();
     }
+    async push(){
+        const api=await this.getWebApi();
+        const hash=await this.repo.getCurrentCommitHash();
+        if (!hash) {
+            throw new Error("Not yet commited");
+        }
+        await api.commit(hash);
+    }
     
     async getRemoteHeadsFrom(base: Hash): Promise<Timeline[]> {
         // FIXME: タイムラインを取得し、「親をたどってbaseにたどり着くすべてのコミット」の中から、
@@ -110,7 +118,7 @@ export class Sync {
             // base commit is not available locally, so fall back to full timeline scan
         }
         const timeline=await api.getTimeLine(after, new Date());
-        const candidates=new Map<Hash, number>();
+        const candidates=new Map<Hash, Timeline>();
         const memo=new Map<Hash, boolean>();
         for (const item of timeline) {
             if (!(await this.isDescendant(item.hash, base, memo))) {
@@ -118,26 +126,14 @@ export class Sync {
             }
             const t=item.time.getTime();
             const prev=candidates.get(item.hash);
-            if (prev===undefined || t>prev) {
-                candidates.set(item.hash, t);
+            if (prev===undefined || t>prev.time.getTime()) {
+                candidates.set(item.hash, item);
             }
         }
         if (candidates.size===0) {
-            return null;
+            return [];
         }
-        let max=-1;
-        for (const t of candidates.values()) {
-            if (t>max) {
-                max=t;
-            }
-        }
-        const newest=[...candidates.entries()]
-            .filter(([, t])=>t===max)
-            .map(([hash])=>hash);
-        if (newest.length>1) {
-            throw new Error(`Ambiguous remote head for ${base}: ${newest.join(", ")}`);
-        }
-        return newest[0];
+        return [...candidates.values()];
     }
     private async isDescendant(hash: Hash, base: Hash, memo: Map<Hash, boolean>): Promise<boolean> {
         if (hash===base) {

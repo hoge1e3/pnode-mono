@@ -157,7 +157,7 @@ export class Cli {
         if (!remoteHead) throw new Error(`No remote HEAD for branch '${branch}'`);
         */
         const localRef = asLocalRef("main");
-        const localCommitHash = await repo.getCurremtCommitHash();
+        const localCommitHash = await repo.getCurrentCommitHash();
         const remoteCommit = await repo.readCommit(targetCommitHash);
         const remoteTree = await repo.readTree(remoteCommit.tree);
 
@@ -246,13 +246,13 @@ export class Cli {
                 url + "manage.php";
         await this.echo(`Open ${manage}?repo=${repoId}`);
     }*/
-    async offlineRepo(gitDir: FilePath): Promise<Repo> {
+    async offlineRepo(gitDir?: FilePath): Promise<Repo> {
+        if (!gitDir) gitDir=await this.findGitDir();
         const objectStore = await offlineObjectStoreFactory(gitDir);
         return new Repo(gitDir, objectStore);
     }
     async catFile(hash: string) {
-        const gitDir = await this.findGitDir();
-        const repo = await this.offlineRepo(gitDir);
+        const repo = await this.offlineRepo();
         const obj = await repo.readObject(asHash(hash));
         if (!obj) {
             await this.echo("No such object: ", hash);
@@ -329,7 +329,7 @@ export class Cli {
         if (!await exists(repo.headPath())) {
             await repo.setCurrentBranchName(asBranchName("main"));
         }
-        const curCommitHash = await repo.getCurremtCommitHash();
+        const curCommitHash = await repo.getCurrentCommitHash();
         this.debug("curCommitHash", curCommitHash);
         // even commit is failed unless online 
         const curCommit = curCommitHash ? await repo.readCommit(curCommitHash) : null;
@@ -385,9 +385,9 @@ export class Cli {
         const sync = new Sync(gitDir);
         await sync.downloadObjects(ignoreState);
     }*/
+
     async lastCommitHash():Promise<Hash|null>{
-        const gitDir = await this.findGitDir();
-        const repo = await this.offlineRepo(gitDir);
+        const repo= await this.offlineRepo();
         const localRef = asLocalRef("main");
         const commitHash = await repo.readHead(localRef);
         return commitHash;
@@ -410,15 +410,39 @@ export class Cli {
         const baseCommitHash=await this.lastCommitHash();
         const localCommitHash = await this.commit(message);
         const remoteCommits:Timeline[] = await sync.getRemoteHeadsFrom(localCommitHash);
-        if (!remoteCommitHash) {
-            // push to remote(new)
-            await splashScreen.show("Upload objects");
-            await sync.uploadObjects();
-            this.debug("Push into timeline", localCommitHash);
-            await sync.addRemoteHead(asBranchName("main"), localCommitHash);
-            return "newly_pushed";
+        if (remoteCommits.length==0) {
+            console.log("This is newest commit");
+            return "no_changes";
         }
+        if (remoteCommits.length>1) {
+            for (let c of remoteCommits) {
+                console.log(c);
+                console.log(`gsync merge ${c.hash}`);
+            }
+        }
+        return this.merge(remoteCommits[0].hash,
+            {force:true,conflictResolutionPolicy});
+    }
+    async push() {
+        const gitDir = await this.findGitDir();
+        const syncf = new SyncFactory(gitDir);
+        const sync = await syncf.load();
+        await splashScreen.show("Upload objects");
+        await sync.uploadObjects();
+        await sync.push();
+    }
+    async merge(remoteCommitHash: Hash, {force,conflictResolutionPolicy}:{
+        force?:boolean, conflictResolutionPolicy:ConflictResolutionPolicy}={conflictResolutionPolicy:"saveHashedRemote"}) {
+        if (!force) {
+            this.assertCommited();
+        }
+        const gitDir = await this.findGitDir();
+        const syncf = new SyncFactory(gitDir);
+        const sync = await syncf.load();
+        const repo = sync.repo;//new Repo(gitDir);
         //await sync.downloadObjects();
+        const localCommitHash = await this.lastCommitHash();
+        if (!localCommitHash) throw new Error("Not commited yet.");
         const baseCommitHash = await repo.findMergeBase(localCommitHash, remoteCommitHash);
         if (remoteCommitHash === baseCommitHash) {
             // update remote
@@ -429,7 +453,7 @@ export class Cli {
             await splashScreen.show("Upload objects");
             await sync.uploadObjects();
             await this.echo("Push into remote: ", remoteCommitHash, " to ", localCommitHash);
-            await sync.setRemoteHead(asBranchName("main"), remoteCommitHash, localCommitHash);
+            await sync.push();
             return "pushed";
         }
         const localCommit = await repo.readCommit(localCommitHash);
@@ -459,7 +483,9 @@ export class Cli {
         } else {
             let confpaths: Conflicted = [];
             for (let c of conflicts) {
-                const postfixedPath = await this.processConflict(repo, c, remoteCommitHash, conflictResolutionPolicy, remoteCommitTime);
+                const postfixedPath = await this.processConflict(repo, 
+                    c, remoteCommitHash, 
+                    conflictResolutionPolicy, remoteCommitTime);
                 if (postfixedPath) {
                     confpaths.push(repo.toPathInRepo(postfixedPath));
                     if (confpaths.length == 1) await this.echo("CONFLICT");
@@ -551,8 +577,7 @@ export class Cli {
     }
 
     async log(check_ref = false) {
-        const gitDir = await this.findGitDir();
-        const repo = await this.offlineRepo(gitDir);
+        const repo = await this.offlineRepo();
         const b = await repo.getCurrentBranchName();
         let ch = await repo.readHead(asLocalRef(b));
         if (!ch) return;
@@ -601,8 +626,7 @@ export class Cli {
     }
 
     async listBranches() {
-        const gitDir = await this.findGitDir();
-        const repo = await this.offlineRepo(gitDir);
+        const repo = await this.offlineRepo();
         const currentBranch = await repo.getCurrentBranchName();
         const branches = await repo.getBranches();
         for (const branch of branches) {
@@ -613,49 +637,22 @@ export class Cli {
             }
         }
     }
-    async checkout(hash:Hash, {force?: boolean } = {}):Promise<void> {
+    async assertCommited(){
+        const repo = await this.offlineRepo();
+        const hasChanges = await repo.hasUncommittedChanges();
+        if (hasChanges) {
+            throw new Error(`You have uncommitted changes. Please commit or stash them before switching branches, or use -f to force switch.`);
+        }
+    }
+    async checkout(hash:Hash, {force}:{force?: boolean } = {}):Promise<void> {
         const gitDir = await this.findGitDir();
         const syncf = new SyncFactory(gitDir);
         const sync = await syncf.load();
         const repo = sync.repo;
         const currentBranch = await repo.getCurrentBranchName();
-        if (currentBranch === branchName && !options.create) {
-            await this.echo(`Already on '${branchName}'`);
-            return;
-        }
         const branches = await repo.getBranches();
-        const branchExists = branches.includes(asBranchName(branchName));
-        if (options.create) {
-            if (branchExists && !options.force) {
-                throw new Error(`Branch '${branchName}' already exists.`);
-            }
-            const remoteBranchCommit = await sync.getRemoteHead(asBranchName(branchName));
-            if (remoteBranchCommit) {
-                throw new Error(`Branch '${branchName}' exists on remote. Cannot create with -c option.`);
-            }
-            const currentRef = asLocalRef(currentBranch);
-            const currentCommitHash = await repo.readHead(currentRef);
-            if (!currentCommitHash) {
-                throw new Error(`Cannot create branch '${branchName}' because current branch has no commits.`);
-            }
-            await repo.updateHead(asLocalRef(asBranchName(branchName)), currentCommitHash);
-            await this.echo(`Created branch '${branchName}'`);
-        } else {
-            if (!branchExists) {
-                const remoteBranchCommit:Hash = await sync.getRemoteHead(asBranchName(branchName));
-                if (remoteBranchCommit) {
-                    await repo.updateHead(asLocalRef(asBranchName(branchName)), remoteBranchCommit);
-                    await this.echo(`Fetched remote branch '${branchName}'`);
-                } else {
-                    throw new Error(`Branch '${branchName}' does not exist locally or on remote.`);
-                }
-            }
-        }
-        if (!options.force) {
-            const hasChanges = await repo.hasUncommittedChanges();
-            if (hasChanges) {
-                throw new Error(`You have uncommitted changes. Please commit or stash them before switching branches, or use -f to force switch.`);
-            }
+        if (!force) {
+            this.assertCommited();
         }
         const currentRef = asLocalRef(currentBranch);
         const targetRef = asLocalRef(asBranchName(branchName));
@@ -677,99 +674,6 @@ export class Cli {
 
         await repo.setCurrentBranchName(asBranchName(branchName));
         await this.echo(`Switched to branch '${branchName}'`);
-    }
-
-    async merge(sourceHash: Hash): Promise<string | Conflicted> {
-        const gitDir = await this.findGitDir();
-        const syncf = new SyncFactory(gitDir);
-        const sync = await syncf.load();
-        const repo = sync.repo;
-
-        const currentBranch = await repo.getCurrentBranchName();
-        if (currentBranch === sourceBranchName) {
-            throw new Error(`Cannot merge branch '${sourceBranchName}' into itself.`);
-        }
-
-        const currentRef = asLocalRef(currentBranch);
-        const currentCommitHash = await repo.readHead(currentRef);
-        const sourceRef = asLocalRef(asBranchName(sourceBranchName));
-        const localSourceCommitHash = await repo.readHead(sourceRef);
-        const remoteSourceCommitHash:Hash = await sync.getRemoteHead(asBranchName(sourceBranchName));
-        if (!currentCommitHash) {
-            throw new Error(`Current branch '${currentBranch}' has no commits.`);
-        }
-        let sourceCommitHash: Hash | null = localSourceCommitHash || remoteSourceCommitHash;
-        if (!sourceCommitHash) {
-            throw new Error(`Source branch '${sourceBranchName}' has no commits locally or on remote.`);
-        }
-        if (localSourceCommitHash && remoteSourceCommitHash && localSourceCommitHash !== remoteSourceCommitHash) {
-            const mergeBase = await repo.findMergeBase(localSourceCommitHash, remoteSourceCommitHash);
-            if (mergeBase === localSourceCommitHash) {
-                await this.echo(`Local '${sourceBranchName}' is behind remote. Using remote version.`);
-                sourceCommitHash = remoteSourceCommitHash;
-                await repo.updateHead(sourceRef, remoteSourceCommitHash);
-            } else if (mergeBase === remoteSourceCommitHash) {
-                await this.echo(`Remote '${sourceBranchName}' is behind local. Using local version.`);
-                sourceCommitHash = localSourceCommitHash;
-            } else {
-                throw new Error(`Source branch '${sourceBranchName}' has diverged between local and remote. Cannot auto-merge. Resolve manually or update one side.`);
-            }
-        }
-        const hasChanges = await repo.hasUncommittedChanges();
-        if (hasChanges) {
-            throw new Error(`You have uncommitted changes. Please commit or stash them before merging.`);
-        }
-        const baseCommitHash = await repo.findMergeBase(currentCommitHash, sourceCommitHash);
-        if (sourceCommitHash === baseCommitHash) {
-            await this.echo(`Already up-to-date.`);
-            return "no_changes";
-        }
-
-        const currentCommit = await repo.readCommit(currentCommitHash);
-        const sourceCommit = await repo.readCommit(sourceCommitHash);
-        const currentTree = await repo.readTree(currentCommit.tree);
-        const sourceTree = await repo.readTree(sourceCommit.tree);
-
-        if (currentCommitHash === baseCommitHash) {
-            const diff = await repo.diffTreeRecursive(currentTree, sourceTree);
-            await repo.applyDiff(diff);
-            await repo.updateHead(currentRef, sourceCommitHash);
-            await this.echo(`Fast-forward: merged branch '${sourceBranchName}' into '${currentBranch}'`);
-            return "pulled";
-        }
-
-        const baseCommit = await repo.readCommit(baseCommitHash);
-        const baseTree = await repo.readTree(baseCommit.tree);
-
-        const { toA, conflicts } = await repo.threeWayMerge(baseTree, currentTree, sourceTree);
-
-        await repo.writeMergeHead(sourceCommitHash);
-        await repo.applyDiff(toA);
-
-        if (conflicts.length === 0) {
-            this.debug(`Auto-merging branch '${sourceBranchName}'`);
-            const mergedCommitHash = await this.commit(`Merge branch '${sourceBranchName}' into '${currentBranch}'`);
-            await this.echo(`Merge commit created: ${mergedCommitHash}`);
-            return "auto_merged";
-        } else {
-            let confpaths: Conflicted = [];
-            for (let c of conflicts) {
-                const postfixedPath = await this.processConflict(repo, c, sourceCommitHash);
-                if (postfixedPath) {
-                    confpaths.push(repo.toPathInRepo(postfixedPath));
-                    if (confpaths.length === 1) await this.echo("CONFLICT");
-                }
-            }
-            if (confpaths.length > 0) {
-                await this.echo("Resolve conflicts and run commit to complete the merge.");
-                return confpaths;
-            } else {
-                await this.echo(`Auto-merging branch '${sourceBranchName}'`);
-                const mergedCommitHash = await this.commit(`Merge branch '${sourceBranchName}' into '${currentBranch}'`);
-                await this.echo(`Merge commit created: ${mergedCommitHash}`);
-                return "auto_merged";
-            }
-        }
     }
 
     async diffCmd(args: string[]): Promise<void> {
