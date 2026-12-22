@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
-import { FilePath } from "./types";
-import { join } from "./util";
+import { FilePath } from "./types.js";
+import { join } from "./util.js";
 
 export class KeyPair {
     constructor(public dir: FilePath) {}
